@@ -6,6 +6,8 @@ Linux 原生磁盘分析工具。P5 支持 GTK4 可视化分析、内容查重�
 
 Ubuntu 22.04、Debian 12 的构建环境需要 Rust（通过 rustup 读取 [工具链配置](./rust-toolchain.toml)）、build-essential、pkg-config 和 libgtk-4-dev。只构建 CLI 不需要 GTK。首次构建需要获取锁定的 Rust 依赖；运行时不依赖网络。
 
+一键构建脚本 [`scripts/build.sh`](./scripts/build.sh) 会构建全部可执行文件；`--cli` 只构建命令行与系统助手（无需 GTK），`--release` 构建优化版。
+
 ```sh
 cargo build --locked -p diskcleaner-cli
 target/debug/diskcleaner-cli --help
