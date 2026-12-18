@@ -1,0 +1,12 @@
+[package]
+name = "diskcleaner-cli"
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+diskcleaner-core.workspace = true
+diskcleaner-linux.workspace = true
+signal-hook = "0.3"

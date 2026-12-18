@@ -1,0 +1,14 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+diskcleaner-core = { path = "crates/core" }
+diskcleaner-linux = { path = "crates/linux" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"

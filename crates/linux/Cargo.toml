@@ -1,0 +1,11 @@
+[package]
+name = "diskcleaner-linux"
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+diskcleaner-core.workspace = true
+rustix = { version = "1", features = ["fs"] }
