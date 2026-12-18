@@ -279,30 +279,7 @@ impl Ui {
         self.cancel.set_visible(true);
         self.status.set_text("正在复核并回收…");
         let (tx, c) = (self.tx.clone(), self.stop.clone());
-        thread::spawn(move || {
-            let mut batch = trash::Batch::start();
-            let reports = plan.execute(&c, |p| batch.recycle(p));
-            let receipts = batch.finish();
-            let identified: std::collections::HashSet<_> =
-                receipts.iter().map(|r| &r.original).collect();
-            let mut text = String::new();
-            for report in reports {
-                let state = match report.state {
-                    State::Recycled => {
-                        if identified.contains(&report.path) {
-                            "已回收".into()
-                        } else {
-                            "已回收，无法自动定位，请从系统回收站恢复".into()
-                        }
-                    }
-                    State::Skipped(e) => format!("已跳过：{e}"),
-                    State::Failed(e) => format!("失败：{e}"),
-                    State::NotRun => "未执行".into(),
-                };
-                text.push_str(&format!("{:?}  {state}\n", report.path))
-            }
-            emit(&tx, Event::Completed(text, receipts, None))
-        });
+        thread::spawn(move || recycle_plan(plan, c, tx, None));
     }
     pub(super) fn restore(&mut self, i: usize) {
         let Some(r) = self.basket.receipts.get(i).cloned() else {
@@ -319,4 +296,38 @@ impl Ui {
             emit(&tx, Event::Completed(text, vec![], done))
         });
     }
+}
+
+pub(super) fn recycle_plan(
+    plan: CleanupPlan,
+    c: Arc<AtomicBool>,
+    tx: Sender<Event>,
+    special: Option<diskcleaner_linux::special::Candidate>,
+) {
+    let mut batch = trash::Batch::start();
+    let reports = plan.execute(&c, |p| {
+        if let Some(item) = &special {
+            diskcleaner_linux::special::check_browser(item)?
+        }
+        batch.recycle(p)
+    });
+    let receipts = batch.finish();
+    let identified: std::collections::HashSet<_> = receipts.iter().map(|r| &r.original).collect();
+    let mut text = String::new();
+    for report in reports {
+        let state = match report.state {
+            State::Recycled => {
+                if identified.contains(&report.path) {
+                    "已回收".into()
+                } else {
+                    "已回收，无法自动定位，请从系统回收站恢复".into()
+                }
+            }
+            State::Skipped(e) => format!("已跳过：{e}"),
+            State::Failed(e) => format!("失败：{e}"),
+            State::NotRun => "未执行".into(),
+        };
+        text.push_str(&format!("{:?}  {state}\n", report.path))
+    }
+    emit(&tx, Event::Completed(text, receipts, None))
 }

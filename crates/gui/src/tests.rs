@@ -187,6 +187,15 @@ fn gtk_flow() {
     ui.borrow().expr.set_text("re=[");
     ui.borrow_mut().query();
     assert!(ui.borrow().view.is_none());
+    let inventory = diskcleaner_linux::special::Inventory {
+        candidates: vec![],
+        notes: vec!["测试：工具不可用".into()],
+    };
+    ui.borrow().show_special(inventory);
+    until(|| dialog("Linux 专项清理").is_some());
+    dialog("Linux 专项清理")
+        .unwrap()
+        .response(gtk::ResponseType::Close);
     std::fs::remove_dir_all(tmp).unwrap();
     ui.borrow().win.close()
 }

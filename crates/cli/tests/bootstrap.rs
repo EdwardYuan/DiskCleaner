@@ -408,3 +408,28 @@ fn untrusted_parent_and_omitted_children_are_blocked() {
         State::Skipped(_)
     ));
 }
+
+#[test]
+fn special_preview_never_writes_user_data() {
+    let env = Sandbox::new();
+    let pip = env.root.join(".cache/pip/http-v2");
+    std::fs::create_dir_all(&pip).unwrap();
+    std::fs::create_dir(env.root.join("node_modules")).unwrap();
+    std::fs::write(pip.join(format!("{}.body", "c".repeat(56))), "keep").unwrap();
+    let result = cli()
+        .env("HOME", &env.root)
+        .env("XDG_CACHE_HOME", env.root.join(".cache"))
+        .arg("special")
+        .arg("--files-only")
+        .arg(&env.root)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(result.stdout).unwrap();
+    assert!(result.status.success());
+    assert!(text.contains("pip.v1") && text.contains("dependency.v1"));
+    assert_eq!(
+        std::fs::read(pip.join(format!("{}.body", "c".repeat(56)))).unwrap(),
+        b"keep"
+    );
+    assert!(env.root.join("node_modules").exists());
+}

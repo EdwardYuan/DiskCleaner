@@ -1,0 +1,148 @@
+use super::*;
+use diskcleaner_linux::special::{self, Candidate, Inventory, Prepared, Rule};
+
+impl Ui {
+    pub(super) fn inspect_special(&mut self) {
+        if !self.basket.selected.is_empty() {
+            self.message(
+                "已有待清理项目",
+                "请先处理或清空当前清单，避免刷新时丢失选择。",
+            );
+            return;
+        }
+        self.invalidate();
+        self.cancel.set_visible(true);
+        self.status.set_text("正在检查本地缓存与系统工具…");
+        let project = self.view.as_ref().map(|v| v.snap.path(v.q.scope));
+        let (tx, ver, stop, protected) = (
+            self.tx.clone(),
+            self.version,
+            self.stop.clone(),
+            self.basket.protected.clone(),
+        );
+        thread::spawn(move || {
+            let inventory = special::discover(project.as_deref(), &protected, &stop);
+            emit(&tx, Event::Inventory(ver, inventory))
+        });
+    }
+    pub(super) fn show_special(&self, inventory: Inventory) {
+        let dialog = gtk::Dialog::builder()
+            .transient_for(&self.win)
+            .modal(true)
+            .title("Linux 专项清理")
+            .default_width(780)
+            .default_height(560)
+            .build();
+        let rows = gtk::Box::new(Vertical, 12);
+        for edge in ["margin-top", "margin-bottom", "margin-start", "margin-end"] {
+            rows.set_property(edge, 14)
+        }
+        let title = label(&format!(
+            "{} 个候选 · 每次仅处理一个目标",
+            inventory.candidates.len()
+        ));
+        title.add_css_class("title-2");
+        rows.append(&title);
+        for item in inventory.candidates {
+            let line = gtk::Box::new(Horizontal, 12);
+            let description = gtk::Label::new(Some(&item.describe()));
+            description.set_xalign(0.);
+            description.set_hexpand(true);
+            description.set_wrap(true);
+            description.set_wrap_mode(gtk::pango::WrapMode::Char);
+            description.set_selectable(true);
+            line.append(&description);
+            if item.actionable() {
+                let tx = self.tx.clone();
+                let parent = dialog.downgrade();
+                let revision = self.basket.revision;
+                let b = button("预览", move || {
+                    let Some(owner) = parent.upgrade() else {
+                        return;
+                    };
+                    let warning = if item.rule() == Rule::Volume {
+                        "此卷可能含有唯一数据，确认移除这个卷？"
+                    } else {
+                        "确认处理以下目标？"
+                    };
+                    let confirm = gtk::Dialog::builder()
+                        .transient_for(&owner)
+                        .modal(true)
+                        .title(warning)
+                        .default_width(680)
+                        .default_height(390)
+                        .build();
+                    let preview = gtk::TextView::builder()
+                        .editable(false)
+                        .wrap_mode(gtk::WrapMode::Char)
+                        .build();
+                    let mut text = format!(
+                        "{}\n\n执行前将重新核对目标。回收不等于立即释放空间；不可恢复的操作无法撤销。\n",
+                        item.describe()
+                    );
+                    for path in item.paths() {
+                        use std::fmt::Write;
+                        let _ = writeln!(text, "{path:?}");
+                    }
+                    preview.buffer().set_text(&text);
+                    confirm.content_area().append(&scroll(&preview));
+                    confirm.add_button("取消", gtk::ResponseType::Cancel);
+                    confirm
+                        .add_button("确认处理", gtk::ResponseType::Accept)
+                        .add_css_class("destructive-action");
+                    confirm.set_default_response(gtk::ResponseType::Cancel);
+                    let tx = tx.clone();
+                    let item = item.clone();
+                    confirm.connect_response(move |d, r| {
+                        d.close();
+                        if r == gtk::ResponseType::Accept {
+                            owner.close();
+                            emit(&tx, Event::SpecialRun(revision, item.clone()))
+                        }
+                    });
+                    confirm.present()
+                });
+                b.set_valign(gtk::Align::Center);
+                line.append(&b);
+            }
+            rows.append(&line);
+            rows.append(&gtk::Separator::new(Horizontal));
+        }
+        for note in inventory.notes {
+            let detail = gtk::Label::new(Some(&note));
+            detail.set_xalign(0.);
+            detail.set_wrap(true);
+            detail.set_wrap_mode(gtk::pango::WrapMode::Char);
+            detail.add_css_class("dim-label");
+            rows.append(&detail);
+        }
+        dialog.content_area().append(&scroll(&rows));
+        dialog.add_button("关闭", gtk::ResponseType::Close);
+        dialog.connect_response(|d, _| d.close());
+        dialog.present();
+    }
+    pub(super) fn run_special(&mut self, item: Candidate) {
+        self.invalidate();
+        self.basket.busy = true;
+        self.cancel.set_visible(true);
+        self.status
+            .set_text("正在核对专项清单，已启动的系统操作不可撤回");
+        let (tx, stop, protected) = (
+            self.tx.clone(),
+            self.stop.clone(),
+            self.basket.protected.clone(),
+        );
+        thread::spawn(move || {
+            let result = special::execute(item.clone(), &protected, &stop);
+            let text = match result {
+                Ok(Prepared::Files(plan)) => {
+                    clean::recycle_plan(plan, stop, tx, Some(item));
+                    return;
+                }
+                Ok(Prepared::External(msg)) => msg,
+                Err(e) => format!("未完成：{e}"),
+            };
+            emit(&tx, Event::Completed(text, vec![], None))
+        });
+    }
+}

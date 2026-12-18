@@ -1,6 +1,7 @@
 mod chart;
 mod clean;
 mod model;
+mod special;
 mod trash;
 use diskcleaner_core::{ScanRequest, Snapshot, Status};
 use diskcleaner_linux::{Scanner, mounts};
@@ -26,6 +27,9 @@ use std::{
 
 const PAGE: usize = 50;
 enum Event {
+    InspectSpecial,
+    Inventory(u64, diskcleaner_linux::special::Inventory),
+    SpecialRun(u64, diskcleaner_linux::special::Candidate),
     AddMatches,
     Find,
     Found(u64, diskcleaner_linux::duplicates::Duplicates),
@@ -182,6 +186,10 @@ impl Ui {
             }
         });
         left.append(&scan);
+        let sender = tx.clone();
+        left.append(&button("Linux 专项清理", move || {
+            emit(&sender, Event::InspectSpecial)
+        }));
         outer.append(&gtk::Separator::new(Vertical));
         let main = gtk::Box::new(Vertical, 10);
         main.set_hexpand(true);
@@ -545,6 +553,14 @@ impl Ui {
                     self.status.set_text("请先应用筛选条件，再加入匹配项")
                 }
             }
+            Event::InspectSpecial => self.inspect_special(),
+            Event::Inventory(ver, inventory) if ver == self.version => {
+                self.cancel.set_visible(false);
+                self.status.set_text("专项检查完成");
+                self.render();
+                self.show_special(inventory)
+            }
+            Event::SpecialRun(rev, item) if rev == self.basket.revision => self.run_special(item),
             Event::Find => self.find_duplicates(),
             Event::Found(ver, d) if ver == self.version => self.found(d),
             Event::Show(restore) => self.review(restore),

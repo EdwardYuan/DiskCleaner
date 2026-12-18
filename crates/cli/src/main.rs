@@ -6,6 +6,44 @@ fn main() -> ExitCode {
     match args.as_slice() {
         [] => help(),
         [flag] if flag == "-h" || flag == "--help" => help(),
+        [cmd, rest @ ..] if cmd == "special" => {
+            let files_only = rest.first().is_some_and(|a| a == "--files-only");
+            let rest = &rest[usize::from(files_only)..];
+            if rest.len() > 1
+                || rest
+                    .first()
+                    .is_some_and(|a| a.as_encoded_bytes().starts_with(b"-"))
+            {
+                return ExitCode::from(2);
+            }
+
+            let stop = Arc::new(AtomicBool::new(false));
+            if signal_hook::flag::register(signal_hook::consts::SIGINT, stop.clone()).is_err() {
+                return ExitCode::FAILURE;
+            }
+            let discover = if files_only {
+                diskcleaner_linux::special::user_files
+            } else {
+                diskcleaner_linux::special::discover
+            };
+            let inventory = discover(rest.first().map(Path::new), &[], &stop);
+            if stop.load(std::sync::atomic::Ordering::Acquire) {
+                return ExitCode::from(130);
+            }
+            println!("专项检查：{} 个候选（只读）", inventory.candidates.len());
+            for item in inventory.candidates {
+                println!(
+                    "{} {}\n{}",
+                    item.rule().info().0,
+                    item.fingerprint(),
+                    item.describe()
+                )
+            }
+            for note in inventory.notes {
+                eprintln!("{note}")
+            }
+            ExitCode::SUCCESS
+        }
         [cmd] if cmd == "mounts" => volumes(),
         [cmd, rest @ ..] if cmd == "scan" => scan(rest),
         [cmd, path] if cmd == "check" => match check_directory(Path::new(path)) {
@@ -31,7 +69,7 @@ fn main() -> ExitCode {
 
 fn help() -> ExitCode {
     println!(
-        "DiskCleaner {}\n用法: diskcleaner-cli check <目录>\n       diskcleaner-cli mounts\n       diskcleaner-cli scan [--exclude 路径] [--cross-mounts] [--top N] [--filter 条件] [--duplicates] [--] 目录...\n只读扫描，按已分配字节排行；Ctrl+C 取消。",
+        "DiskCleaner {}\n用法: diskcleaner-cli check <目录>\n       diskcleaner-cli mounts\n       diskcleaner-cli special [--files-only] [项目目录]\n       diskcleaner-cli scan [--exclude 路径] [--cross-mounts] [--top N] [--filter 条件] [--duplicates] [--] 目录...\n只读扫描，按已分配字节排行；Ctrl+C 取消。",
         env!("CARGO_PKG_VERSION")
     );
     ExitCode::SUCCESS

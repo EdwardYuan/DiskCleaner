@@ -170,5 +170,34 @@ mod tests {
         std::fs::rename(&p, home.join("conflict")).unwrap();
         r.restore().unwrap();
         assert_eq!(std::fs::read(p).unwrap(), b"original");
+
+        // Exercise the same candidate -> frozen plan -> GIO route as the special dialog.
+        use diskcleaner_linux::special::{self, Prepared, Rule};
+        use std::os::unix::fs::DirBuilderExt;
+        let pip = home.join("cache/pip/http-v2");
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&pip)
+            .unwrap();
+        let target = pip.join("c".repeat(56));
+        std::fs::write(&target, "cached").unwrap();
+        std::fs::write(pip.join("source.rs"), "keep").unwrap();
+        let candidate = special::user_files(None, &[], &cancel)
+            .candidates
+            .into_iter()
+            .find(|i| i.rule() == Rule::Pip)
+            .unwrap();
+        let Prepared::Files(plan) = special::execute(candidate, &[], &cancel).unwrap() else {
+            panic!("expected cache plan")
+        };
+        let mut batch = Batch::start();
+        let reports = plan.execute(&cancel, |p| batch.recycle(p));
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].state, State::Recycled);
+        assert!(!target.exists());
+        assert_eq!(std::fs::read(pip.join("source.rs")).unwrap(), b"keep");
+        batch.finish().pop().unwrap().restore().unwrap();
+        assert_eq!(std::fs::read(target).unwrap(), b"cached");
     }
 }

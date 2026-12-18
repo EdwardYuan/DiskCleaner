@@ -1,6 +1,6 @@
 # DiskCleaner
 
-Linux 原生磁盘分析工具。P3 支持只读命令行分析、GTK4 可视化筛选、内容查重、手动回收及本次会话恢复。没有永久删除入口。
+Linux 原生磁盘分析工具。P4 支持只读命令行分析、GTK4 可视化筛选、内容查重、系统回收站及 Linux 专项清理。普通文件只移入回收站；工具和系统专项操作可能不可恢复。
 
 ## 构建和运行
 
@@ -48,6 +48,33 @@ target/debug/diskcleaner-cli scan --duplicates --top 5 ~/Downloads
 2. 右键文件或目录选择「加入待清理」。未筛选的目录会整体回收；有筛选时只加入当时匹配的条目。也可以用「加入匹配项」收集当前范围的全部匹配结果。切换子目录和筛选不改变清单，重新扫描会清空清单。右键「保护此路径」在本次会话阻止该路径及其子项被回收。
 3. 在「待清理」中撤选、保存或预览。核对合并后的完整路径，明确确认后才交给 GIO。系统路径、扫描根、身份变化或不可信的目标会被拦截。取消不会回滚已完成项目。部分失败后核对报告，在刷新后的结果中重新选择失败项。
 4. 「恢复」只列本次会话能唯一确认的回收记录，每次选择一项。原位置冲突时不覆盖；无法定位时请查看系统回收站。恢复依赖会话 D-Bus、GVfs 回收站后端和挂载支持。回收不等于立即释放空间。
+
+## Linux 专项清理
+
+在侧栏点击「Linux 专项清理」。这一步只检查本机。逐项查看原因、大小、完整文件清单或对象标识，再点「确认处理」。取消只阻止尚未发出的操作，已经提交给系统工具的动作无法撤销。CLI 只生成预览：
+
+```sh
+target/debug/diskcleaner-cli special .
+target/debug/diskcleaner-cli special --files-only .
+```
+
+可选目录仅用于识别项目构建输出及依赖；用户缓存按 HOME 和 XDG_CACHE_HOME 定位。--files-only 不调用系统管理工具。缺失的工具会单独提示，不自动安装。
+
+| 范围 | 行为 |
+|---|---|
+| 用户缓存 | 回收超过或达到 30 天的标准缩略图，以及已识别的 pip HTTP、npm 内容缓存。硬链接、保护项和未知文件名不加入。 |
+| 浏览器 | 仅识别 Firefox、Chromium 和 Chrome 标准配置中的特定缓存文件。检测到浏览器运行时跳过。 |
+| 项目 | target、build、dist 和 node_modules 仅列出，不作为自动清理项。 |
+| Docker | 仅访问本机默认套接字。退出容器、悬空镜像、未引用的本地卷和默认 Buildx 可回收缓存按 ID 或名称单独确认。卷可能包含唯一副本。 |
+| Flatpak | 通过可选的系统 Python GI 和 gir1.2-flatpak-1.0 调用 libflatpak 查询用户及系统未使用运行时，按精确引用处理，不删除应用数据。 |
+| 系统助手 | 仅处理 APT 下载目录的 deb 包、停用的 Snap 修订、生成的 Fontconfig 索引和至少 30 天的持久化 system 归档日志。系统操作不可恢复。 |
+
+系统助手是可选组件。开发构建不自动安装或提权；应用检测到 root 持有且不可被普通用户改写的助手后，才可通过 pkexec 请求单次授权。不要以 root 启动 GUI。管理员在审查代码后可按需部署：
+
+```sh
+cargo build --release --locked -p diskcleaner-cli --bin diskcleaner-helper
+sudo install -D -o root -g root -m 0755 target/release/diskcleaner-helper /usr/libexec/diskcleaner-helper
+```
 
 ## 验证
 

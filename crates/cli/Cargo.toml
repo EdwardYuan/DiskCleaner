@@ -1,5 +1,6 @@
 [package]
 name = "diskcleaner-cli"
+default-run = "diskcleaner-cli"
 version.workspace = true
 edition.workspace = true
 
