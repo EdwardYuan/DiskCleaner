@@ -6,7 +6,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct ScanRequest {
     pub roots: Vec<PathBuf>,
     pub exclude: Vec<PathBuf>,

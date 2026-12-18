@@ -1,3 +1,4 @@
+mod history;
 use diskcleaner_linux::check_directory;
 use std::{env, io::ErrorKind, path::Path, process::ExitCode};
 
@@ -5,6 +6,9 @@ fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.as_slice() {
         [] => help(),
+        [cmd, ..] if cmd == "history" || cmd == "schedule" || cmd == "scheduled-run" => {
+            history::command(&args)
+        }
         [flag] if flag == "-h" || flag == "--help" => help(),
         [cmd, rest @ ..] if cmd == "special" => {
             let files_only = rest.first().is_some_and(|a| a == "--files-only");
@@ -69,7 +73,7 @@ fn main() -> ExitCode {
 
 fn help() -> ExitCode {
     println!(
-        "DiskCleaner {}\n用法: diskcleaner-cli check <目录>\n       diskcleaner-cli mounts\n       diskcleaner-cli special [--files-only] [项目目录]\n       diskcleaner-cli scan [--exclude 路径] [--cross-mounts] [--top N] [--filter 条件] [--duplicates] [--] 目录...\n只读扫描，按已分配字节排行；Ctrl+C 取消。",
+        "DiskCleaner {}\n用法: diskcleaner-cli check <目录>\n       diskcleaner-cli mounts\n       diskcleaner-cli special [--files-only] [项目目录]\n       diskcleaner-cli scan [--exclude 路径] [--cross-mounts] [--top N] [--filter 条件] [--duplicates] [--save] [--] 目录...\n       diskcleaner-cli history [diff 旧ID 新ID | export ID 文件 | clear --confirm]\n       diskcleaner-cli schedule status | disable | set HH:MM 目录 [--allow-thumbnails]（UTC）\n只读扫描，按已分配字节排行；Ctrl+C 取消。",
         env!("CARGO_PKG_VERSION")
     );
     ExitCode::SUCCESS
@@ -103,11 +107,12 @@ fn volumes() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn parse(args: &[OsString]) -> Option<(ScanRequest, usize, String, bool)> {
+fn parse(args: &[OsString]) -> Option<(ScanRequest, usize, String, bool, bool)> {
     let mut req = ScanRequest::default();
     let mut top = 10;
     let mut expr = String::new();
     let mut duplicates = false;
+    let mut save = false;
     let mut iter = args.iter();
     while let Some(a) = iter.next() {
         if a == "--" {
@@ -116,6 +121,8 @@ fn parse(args: &[OsString]) -> Option<(ScanRequest, usize, String, bool)> {
         } else if a == "--filter" {
             expr.push_str(iter.next()?.to_str()?);
             expr.push(';')
+        } else if a == "--save" {
+            save = true
         } else if a == "--duplicates" {
             duplicates = true
         } else if a == "--exclude" {
@@ -130,7 +137,7 @@ fn parse(args: &[OsString]) -> Option<(ScanRequest, usize, String, bool)> {
             req.roots.push(a.into())
         }
     }
-    (!req.roots.is_empty()).then_some((req, top, expr, duplicates))
+    (!req.roots.is_empty()).then_some((req, top, expr, duplicates, save))
 }
 fn summary(u: Usage) -> String {
     format!(
@@ -143,7 +150,7 @@ fn summary(u: Usage) -> String {
     )
 }
 fn scan(args: &[OsString]) -> ExitCode {
-    let Some((req, limit, expr, duplicates)) = parse(args) else {
+    let Some((req, limit, expr, duplicates, save)) = parse(args) else {
         eprintln!("请指定目录并检查选项，参见 --help");
         return ExitCode::from(2);
     };
@@ -161,7 +168,7 @@ fn scan(args: &[OsString]) -> ExitCode {
     }
     let start = Instant::now();
     let mut last = start;
-    let result = Scanner::default().scan(req, &cancel, |p| {
+    let result = Scanner::default().scan(req.clone(), &cancel, |p| {
         if last.elapsed() >= Duration::from_millis(200) {
             eprintln!("已访问 {} 项", p.visited);
             last = Instant::now()
@@ -176,6 +183,7 @@ fn scan(args: &[OsString]) -> ExitCode {
         result.errors.len(),
         result.skipped
     );
+    let ctx = save.then(|| diskcleaner_linux::history::Context::capture(&req, &result));
     let Some(snapshot) = result.snapshot else {
         return if result.status == Status::Cancelled {
             ExitCode::from(130)
@@ -198,6 +206,18 @@ fn scan(args: &[OsString]) -> ExitCode {
             }
         }
         eprintln!("查重无法核实 {} 项", d.unreadable);
+    }
+    if let Some(mut ctx) = ctx {
+        ctx.focus(None, &expr);
+        match diskcleaner_linux::history::Store::open()
+            .and_then(|mut db| db.save(&snapshot, &a, &ctx))
+        {
+            Ok(id) => println!("快照 #{id}"),
+            Err(e) => {
+                eprintln!("历史保存失败：{e}");
+                return ExitCode::FAILURE;
+            }
+        }
     }
     println!("合计（字节） {}", summary(a.total));
     for (name, u) in a.categories {

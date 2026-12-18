@@ -199,5 +199,6 @@ pub fn execute(
     }
 }
 pub use cache::check_browser;
+pub(crate) use cache::scheduled_thumbnails;
 #[cfg(test)]
 mod tests;

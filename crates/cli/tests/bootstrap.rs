@@ -433,3 +433,42 @@ fn special_preview_never_writes_user_data() {
     );
     assert!(env.root.join("node_modules").exists());
 }
+
+#[test]
+fn history_cli_round_trip() {
+    let env = Sandbox::new();
+    let input = env.root.join("data");
+    fs::create_dir(&input).unwrap();
+    fs::write(input.join("note.txt"), "first").unwrap();
+    let run = |args: &[&str]| {
+        let output = cli()
+            .current_dir(&env.root)
+            .env("HOME", &env.root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {:?}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    run(&["scan", "data"]);
+    assert!(!env.root.join(".local").exists());
+    assert!(run(&["scan", "--save", "data"]).contains("快照 #1"));
+    fs::write(input.join("note.txt"), "more content").unwrap();
+    run(&["scan", "--save", "data"]);
+    assert!(run(&["history", "diff", "1", "2"]).contains("大小变化"));
+    for name in ["out.csv", "out.json", "out.html"] {
+        run(&["history", "export", "2", name]);
+        assert!(
+            fs::read_to_string(env.root.join(name))
+                .unwrap()
+                .contains("note.txt")
+        );
+    }
+    assert!(run(&["history", "clear", "--confirm"]).contains("2 个快照"));
+    assert!(run(&["history"]).trim().is_empty());
+    assert!(run(&["schedule", "status"]).contains("未授权"));
+}

@@ -196,6 +196,24 @@ fn gtk_flow() {
     dialog("Linux 专项清理")
         .unwrap()
         .response(gtk::ResponseType::Close);
+    ui.borrow().timer_dialog("测试 · 未启用");
+    until(|| dialog("每日定时任务").is_some());
+    dialog("每日定时任务")
+        .unwrap()
+        .response(gtk::ResponseType::Close);
+    ui.borrow()
+        .history_dialog(vec![diskcleaner_linux::history::Summary {
+            id: 1,
+            timestamp: 1234567890,
+            complete: true,
+            root: tmp.clone(),
+            files: 160,
+            allocated: 655360,
+        }]);
+    until(|| dialog("历史与报告").is_some());
+    dialog("历史与报告")
+        .unwrap()
+        .response(gtk::ResponseType::Close);
     std::fs::remove_dir_all(tmp).unwrap();
     ui.borrow().win.close()
 }

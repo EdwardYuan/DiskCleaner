@@ -1,6 +1,6 @@
 # DiskCleaner
 
-Linux 原生磁盘分析工具。P4 支持只读命令行分析、GTK4 可视化筛选、内容查重、系统回收站及 Linux 专项清理。普通文件只移入回收站；工具和系统专项操作可能不可恢复。
+Linux 原生磁盘分析工具。P5 支持 GTK4 可视化分析、内容查重、系统回收站、Linux 专项清理、历史对比和定时报告。普通文件只移入回收站；工具和系统专项操作可能不可恢复。
 
 ## 构建和运行
 
@@ -76,6 +76,36 @@ cargo build --release --locked -p diskcleaner-cli --bin diskcleaner-helper
 sudo install -D -o root -g root -m 0755 target/release/diskcleaner-helper /usr/libexec/diskcleaner-helper
 ```
 
+## 历史快照和报告
+
+在 GUI 中点击「保存当前快照」保存当前浏览范围和筛选结果。「历史与报告」可以选择基准和目标，查看目录增长排行与路径变化，或导出目标快照。CLI 手动扫描默认不保存；示例中的编号应换成历史列表中的实际编号：
+
+```sh
+target/debug/diskcleaner-cli scan --save ~/Downloads
+target/debug/diskcleaner-cli history
+target/debug/diskcleaner-cli history diff 1 2
+target/debug/diskcleaner-cli history export 2 report.html
+```
+
+导出支持 .html、.csv、.json，文件必须尚不存在。HTML 可离线打开；CSV 第一条记录为汇总，后续为节点；JSON 中的 path_hex 保留原始路径字节。目录行包含下级内容，不能与文件行再次求和。部分扫描或范围、挂载、筛选条件不一致的快照不做差异推断。
+
+SQLite 随构建静态编译，不要求运行时另装数据库。历史默认位于 `$XDG_STATE_HOME/diskcleaner`（未设置时为 `~/.local/state/diskcleaner`）。报告和历史含文件路径，请留意分享范围。`history clear --confirm` 清除数据库中的全部快照，不删除独立报告。
+
+## 每日定时任务
+
+默认不创建任务。GUI 使用同一构建目录中的 CLI，建议先运行 `cargo build --workspace --locked`。在「定时任务」中确认当前目录和 UTC 时间，每位用户一条每日计划，重新设置会替换原计划；针对整个目录，不继承界面筛选。CLI 示例：
+
+```sh
+# 以下 set 会实际启用每日任务；02:00 UTC 为北京时间 10:00
+target/debug/diskcleaner-cli schedule set 02:00 ~/Downloads
+target/debug/diskcleaner-cli schedule status
+target/debug/diskcleaner-cli schedule disable
+```
+
+默认只扫描、写入快照和生成私有 JSON 报告。显式勾选授权或在 set 后加 `--allow-thumbnails` 才允许回收标准缩略图目录中至少 30 天的匹配文件；该目录必须存在，位于扫描范围且同一挂载。仅移入回收站，不清空。清理前的扫描数据与执行结果在同一报告中。规则、路径或挂载身份变化需要重新配置。
+
+定时器依赖 systemd 用户会话和稳定的 CLI 路径。每次只允许一个实例，超过 15 分钟窗口不补执行；撤权会阻止后续回收，不回滚已完成项。缺少用户管理器时仍可手动扫描、保存和导出。
+
 ## 验证
 
 在普通用户会话运行 [P0 检查脚本](./scripts/check-p0.sh)。窗口冒烟测试额外需要 xvfb、xauth 和 x11-utils，使用独立虚拟显示，结束后关闭测试窗口。
@@ -85,6 +115,8 @@ scripts/check-p0.sh
 scripts/check-p2.sh
 # 需要 dbus-run-session 和 GVfs，在临时 HOME 中验证真实回收与恢复
 python3 scripts/check-trash.py
+# 隔离验证调度与报告，不操作实际用户定时器
+python3 scripts/check-p5.py
 ```
 
 脚本执行格式检查、Clippy、工作区测试、锁定构建、依赖树和动态链接检查，并验证 CLI 无显示启动、GTK 窗口可见。详细范围见[设计规范](./docs/design.md)和[阶段计划](./docs/development-plan.md)。

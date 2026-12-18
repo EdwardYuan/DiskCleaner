@@ -1,5 +1,6 @@
 mod chart;
 mod clean;
+mod history;
 mod model;
 mod special;
 mod trash;
@@ -27,6 +28,13 @@ use std::{
 
 const PAGE: usize = 50;
 enum Event {
+    SaveSnapshot,
+    History,
+    Schedule,
+    Records(Vec<diskcleaner_linux::history::Summary>),
+    Notice(String),
+    TimerStatus(String),
+    Metadata(u64, Box<diskcleaner_linux::history::Context>),
     InspectSpecial,
     Inventory(u64, diskcleaner_linux::special::Inventory),
     SpecialRun(u64, diskcleaner_linux::special::Candidate),
@@ -75,7 +83,8 @@ struct Ui {
     version: u64,
     stop: Arc<AtomicBool>,
     source: Option<Arc<Snapshot>>,
-    view: Option<View>,
+    view: Option<Arc<View>>,
+    metadata: Option<diskcleaner_linux::history::Context>,
     tiles: Vec<chart::Tile>,
     selected: Option<usize>,
     page: usize,
@@ -190,6 +199,18 @@ impl Ui {
         left.append(&button("Linux 专项清理", move || {
             emit(&sender, Event::InspectSpecial)
         }));
+        let sender = tx.clone();
+        left.append(&button("保存当前快照", move || {
+            emit(&sender, Event::SaveSnapshot)
+        }));
+        let sender = tx.clone();
+        left.append(&button("历史与报告", move || {
+            emit(&sender, Event::History)
+        }));
+        let sender = tx.clone();
+        left.append(&button("定时任务", move || {
+            emit(&sender, Event::Schedule)
+        }));
         outer.append(&gtk::Separator::new(Vertical));
         let main = gtk::Box::new(Vertical, 10);
         main.set_hexpand(true);
@@ -301,6 +322,7 @@ impl Ui {
             stop: Arc::default(),
             source: None,
             view: None,
+            metadata: None,
             tiles: vec![],
             selected: None,
             page: 0,
@@ -327,6 +349,7 @@ impl Ui {
         self.ext.set_sensitive(true);
         self.special.set_active(Some(0));
         self.source = None;
+        self.metadata = None;
         self.view = None;
         self.selected = None;
         self.tiles.clear();
@@ -344,13 +367,19 @@ impl Ui {
         self.extensions.clear();
         let (tx, ver, cancel) = (self.tx.clone(), self.version, self.stop.clone());
         thread::spawn(move || {
-            let result = Scanner::default().scan(
-                ScanRequest {
-                    roots: vec![path],
-                    ..Default::default()
-                },
-                &cancel,
-                |p| emit(&tx, Event::Progress(ver, p.visited)),
+            let req = ScanRequest {
+                roots: vec![path],
+                ..Default::default()
+            };
+            let result = Scanner::default().scan(req.clone(), &cancel, |p| {
+                emit(&tx, Event::Progress(ver, p.visited))
+            });
+            emit(
+                &tx,
+                Event::Metadata(
+                    ver,
+                    Box::new(diskcleaner_linux::history::Context::capture(&req, &result)),
+                ),
             );
             let note = format!(
                 "{} · {} 个错误 · 跳过 {} 项",
@@ -544,6 +573,19 @@ impl Ui {
             return;
         }
         match e {
+            Event::Metadata(ver, ctx) if ver == self.version => self.metadata = Some(*ctx),
+            Event::SaveSnapshot => self.save_snapshot(),
+            Event::History => self.load_history(),
+            Event::Records(records) => self.history_dialog(records),
+            Event::Schedule => self.timer_status(),
+            Event::TimerStatus(status) => self.timer_dialog(&status),
+            Event::Notice(text) => {
+                if !self.cancel.is_visible() {
+                    self.status
+                        .set_text(text.lines().next().unwrap_or_default())
+                }
+                self.message("DiskCleaner", &text)
+            }
             Event::AddMatches => {
                 if let Some(v) = &self.view
                     && v.q.filtered()
@@ -642,7 +684,7 @@ impl Ui {
                     }
                 }
                 self.cancel.set_visible(false);
-                self.view = Some(*v);
+                self.view = Some(Arc::from(v));
                 self.page = 0;
                 self.selected = None;
                 self.render()

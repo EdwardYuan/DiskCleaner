@@ -228,6 +228,14 @@ pub fn check_browser(item: &Candidate) -> Result<(), String> {
     }
 }
 
+/// The sole unattended rule. Never enumerate package managers or other caches here.
+pub(crate) fn scheduled_thumbnails(
+    base: &Path,
+    stop: &AtomicBool,
+) -> Result<Option<Candidate>, String> {
+    select(Thumbnail, base, None, now(), &[], stop).map(|s| s.map(|x| x.item))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
