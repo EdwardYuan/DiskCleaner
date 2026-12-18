@@ -250,3 +250,161 @@ fn cli_reports_partial_and_invalid_requests() {
     assert!(volumes.status.success());
     assert!(String::from_utf8_lossy(&volumes.stdout).contains("用户可用"));
 }
+
+use diskcleaner_core::{Filter, Snapshot};
+use diskcleaner_linux::{
+    cleanup::{CleanupPlan, State},
+    duplicates::{self, Duplicates},
+};
+use std::sync::Arc;
+fn snapshot(env: &Sandbox) -> Arc<Snapshot> {
+    Arc::new(
+        Scanner::default()
+            .scan(
+                ScanRequest {
+                    roots: vec![env.root.clone()],
+                    ..Default::default()
+                },
+                &AtomicBool::new(false),
+                |_| {},
+            )
+            .snapshot
+            .unwrap(),
+    )
+}
+fn index(s: &Snapshot, name: &str) -> usize {
+    s.nodes().iter().position(|n| n.name == name).unwrap()
+}
+
+#[test]
+fn filters_and_frozen_selection() {
+    let env = Sandbox::new();
+    for (dir, name) in [("A", "video.MP4"), ("B", "music.mp3")] {
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(env.root.join(dir))
+            .unwrap();
+        fs::write(env.root.join(dir).join(name), b"test").unwrap();
+    }
+    let s = snapshot(&env);
+    let v = index(&s, "video.MP4");
+    let m = index(&s, "music.mp3");
+    let n = &s.nodes()[v];
+    let expr = format!(
+        "glob=*.MP4;re=^music;size=4..5;mtime={}..;atime=..{};ext=mp4;ext=mp3",
+        n.modified,
+        n.accessed + 5
+    );
+    assert!(Filter::parse(&expr).unwrap().matches(n));
+    assert!(!Filter::parse("size=..4").unwrap().matches(n));
+    assert!(!Filter::parse("kind=音频").unwrap().matches(n));
+    for invalid in ["re=[", "size=10..1", "invalid=*"] {
+        assert!(Filter::parse(invalid).is_err())
+    }
+    let plan = CleanupPlan::freeze(s, &[v, m].into(), &Duplicates::default(), vec![]).unwrap();
+    fs::write(env.root.join("A/new.mp4"), "later").unwrap();
+    fs::rename(env.root.join("B/music.mp3"), env.root.join("old")).unwrap();
+    fs::write(env.root.join("B/music.mp3"), b"test").unwrap();
+    let mut called = vec![];
+    let r = plan.execute(&AtomicBool::new(false), |p| {
+        called.push(p.to_owned());
+        Ok(())
+    });
+    assert_eq!(called, [env.root.join("A/video.MP4")]);
+    assert!(r.iter().any(|x| matches!(x.state, State::Skipped(_))));
+}
+
+#[test]
+fn duplicate_guard_includes_directories() {
+    let env = Sandbox::new();
+    let a = env.root.join("A");
+    fs::DirBuilder::new().mode(0o700).create(&a).unwrap();
+    let mut data = vec![3; 8192];
+    fs::write(a.join("x"), &data).unwrap();
+    let b = env.root.join("b");
+    fs::write(&b, &data).unwrap();
+    fs::hard_link(a.join("x"), a.join("alias")).unwrap();
+    data[8191] = 9;
+    fs::write(env.root.join("different"), data).unwrap();
+    let s = snapshot(&env);
+    let c = AtomicBool::new(false);
+    let d = duplicates::find(&s, &c).unwrap();
+    assert_eq!(d.groups.len(), 1);
+    assert_eq!(d.groups[0].len(), 2);
+    let dir = index(&s, "A");
+    let file = index(&s, "x");
+    assert!(CleanupPlan::freeze(s.clone(), &[dir, index(&s, "b")].into(), &d, vec![]).is_err());
+    let plan = CleanupPlan::freeze(s, &[dir, file].into(), &d, vec![]).unwrap();
+    assert_eq!(plan.paths().count(), 1);
+    fs::rename(b, env.root.join("moved")).unwrap();
+    assert!(matches!(
+        plan.execute(&c, |_| panic!("lost keeper"))[0].state,
+        State::Skipped(_)
+    ));
+}
+
+#[test]
+fn directory_drift_protection_and_retry() {
+    let env = Sandbox::new();
+    let a = env.root.join("A");
+    fs::DirBuilder::new().mode(0o700).create(&a).unwrap();
+    fs::write(a.join("a"), "a").unwrap();
+    for name in ["b", "c", "d"] {
+        env.file(Path::new(name)).unwrap();
+    }
+    let s = snapshot(&env);
+    let dir = index(&s, "A");
+    let d = Duplicates::default();
+    assert!(CleanupPlan::freeze(s.clone(), &[dir].into(), &d, vec![a.join("a")]).is_err());
+    let plan = CleanupPlan::freeze(s.clone(), &[dir].into(), &d, vec![]).unwrap();
+    fs::write(a.join("new"), "unexpected").unwrap();
+    let c = AtomicBool::new(false);
+    assert!(matches!(
+        plan.execute(&c, |_| panic!("directory grew"))[0].state,
+        State::Skipped(_)
+    ));
+    let ids = ["b", "c", "d"].map(|n| index(&s, n));
+    let plan = CleanupPlan::freeze(s.clone(), &ids.into(), &d, vec![]).unwrap();
+    let mut count = 0;
+    let reports = plan.execute(&c, |_| {
+        count += 1;
+        if count == 1 {
+            Ok(())
+        } else {
+            c.store(true, Ordering::Release);
+            Err("backend unavailable".into())
+        }
+    });
+    assert_eq!(reports[0].state, State::Recycled);
+    assert!(matches!(reports[1].state, State::Failed(_)));
+    assert_eq!(reports[2].state, State::NotRun);
+    let retry = reports
+        .iter()
+        .filter(|r| r.state != State::Recycled)
+        .map(|r| index(&s, r.path.file_name().unwrap().to_str().unwrap()))
+        .collect();
+    let retry = CleanupPlan::freeze(s, &retry, &d, vec![]).unwrap();
+    assert!(!retry.paths().any(|p| p == reports[0].path));
+}
+
+#[test]
+fn untrusted_parent_and_omitted_children_are_blocked() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let env = Sandbox::new();
+    let dir = env.root.join("shared");
+    fs::create_dir(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o770)).unwrap();
+    fs::write(dir.join("child"), b"keep").unwrap();
+    symlink(&env.root, dir.join("alias")).unwrap();
+    let s = snapshot(&env);
+    let groups = Duplicates::default();
+    assert!(
+        CleanupPlan::freeze(s.clone(), &[index(&s, "shared")].into(), &groups, vec![]).is_err()
+    );
+    let plan =
+        CleanupPlan::freeze(s.clone(), &[index(&s, "child")].into(), &groups, vec![]).unwrap();
+    assert!(matches!(
+        plan.execute(&AtomicBool::new(false), |_| panic!("untrusted"))[0].state,
+        State::Skipped(_)
+    ));
+}

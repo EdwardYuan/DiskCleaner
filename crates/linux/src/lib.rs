@@ -11,3 +11,6 @@ pub fn check_directory(path: &Path) -> Result<(), Failure> {
 
 mod scanner;
 pub use scanner::*;
+
+pub mod cleanup;
+pub mod duplicates;

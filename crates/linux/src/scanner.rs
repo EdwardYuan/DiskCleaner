@@ -16,6 +16,9 @@ use std::{
 
 #[derive(Debug)]
 pub struct Mount {
+    pub root: PathBuf,
+    pub device: Vec<u8>,
+    pub id: u64,
     pub path: PathBuf,
     pub filesystem: String,
 }
@@ -79,13 +82,28 @@ pub fn mounts() -> io::Result<Vec<Mount>> {
         .filter(|s| !s.is_empty())
     {
         let mut fields = line.split(|b| *b == 32);
-        let path = decode(fields.nth(4).ok_or(io::ErrorKind::InvalidData)?);
+        let id = fields
+            .next()
+            .and_then(|b| std::str::from_utf8(b).ok()?.parse().ok())
+            .ok_or(io::ErrorKind::InvalidData)?;
+        let device = fields.nth(1).ok_or(io::ErrorKind::InvalidData)?.to_vec();
+        let root = decode(fields.next().ok_or(io::ErrorKind::InvalidData)?);
+        let path = decode(fields.next().ok_or(io::ErrorKind::InvalidData)?);
         fields
             .find(|x| *x == b"-")
             .ok_or(io::ErrorKind::InvalidData)?;
         let filesystem =
             String::from_utf8_lossy(fields.next().ok_or(io::ErrorKind::InvalidData)?).into_owned();
-        map.insert(path.clone(), Mount { path, filesystem });
+        map.insert(
+            path.clone(),
+            Mount {
+                device,
+                root,
+                id,
+                path,
+                filesystem,
+            },
+        );
     }
     Ok(map.into_values().collect())
 }
@@ -228,6 +246,9 @@ fn walk(
                 None
             };
             if let Some(r) = reason {
+                if let Some(p) = parent {
+                    nodes[p].omitted = true;
+                }
                 *out.skipped.entry(r).or_default() += 1;
                 continue;
             }
@@ -243,6 +264,9 @@ fn walk(
                 }
             };
             if !meta.is_dir() && !meta.is_file() {
+                if let Some(p) = parent {
+                    nodes[p].omitted = true;
+                }
                 *out.skipped
                     .entry(if meta.is_symlink() {
                         "symlink"
@@ -254,11 +278,25 @@ fn walk(
             }
             let identity = (meta.dev(), meta.ino());
             if meta.is_dir() && !dirs.insert(identity) {
+                if let Some(p) = parent {
+                    nodes[p].omitted = true;
+                }
                 *out.skipped.entry("duplicate directory").or_default() += 1;
                 continue;
             }
             let index = nodes.len();
+            let mount = parent
+                .filter(|_| !boundaries.contains(path.as_path()))
+                .map(|p| nodes[p].mount)
+                .unwrap_or_else(|| {
+                    table
+                        .iter()
+                        .filter(|m| path.starts_with(&m.path))
+                        .max_by_key(|m| m.path.as_os_str().len())
+                        .map_or(0, |m| m.id)
+                });
             nodes.push(Node {
+                mount,
                 name: if parent.is_none() {
                     path.as_os_str()
                 } else {
@@ -271,6 +309,10 @@ fn walk(
                 allocated: meta.blocks().saturating_mul(512),
                 identity,
                 linked: meta.nlink() > 1,
+                modified: meta.mtime(),
+                accessed: meta.atime(),
+                changed: (meta.ctime(), meta.ctime_nsec()),
+                omitted: false,
                 incomplete: false,
             });
             if index.is_multiple_of(1024) {
@@ -335,6 +377,9 @@ mod tests {
                 &|| false,
                 tx,
                 Ok(vec![Mount {
+                    device: vec![],
+                    root: "/".into(),
+                    id: 1,
                     path: nested.clone(),
                     filesystem: "ext4".into(),
                 }]),

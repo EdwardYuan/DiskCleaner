@@ -31,13 +31,13 @@ fn main() -> ExitCode {
 
 fn help() -> ExitCode {
     println!(
-        "DiskCleaner {}\n用法: diskcleaner-cli check <目录>\n       diskcleaner-cli mounts\n       diskcleaner-cli scan [--exclude 路径] [--cross-mounts] [--top N] [--] 目录...\n只读扫描，按已分配字节排行；Ctrl+C 取消。",
+        "DiskCleaner {}\n用法: diskcleaner-cli check <目录>\n       diskcleaner-cli mounts\n       diskcleaner-cli scan [--exclude 路径] [--cross-mounts] [--top N] [--filter 条件] [--duplicates] [--] 目录...\n只读扫描，按已分配字节排行；Ctrl+C 取消。",
         env!("CARGO_PKG_VERSION")
     );
     ExitCode::SUCCESS
 }
 
-use diskcleaner_core::{ScanRequest, Status, Usage};
+use diskcleaner_core::{Filter, ScanRequest, Status, Usage};
 use diskcleaner_linux::{Scanner, mounts};
 use std::{
     ffi::OsString,
@@ -65,14 +65,21 @@ fn volumes() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn parse(args: &[OsString]) -> Option<(ScanRequest, usize)> {
+fn parse(args: &[OsString]) -> Option<(ScanRequest, usize, String, bool)> {
     let mut req = ScanRequest::default();
     let mut top = 10;
+    let mut expr = String::new();
+    let mut duplicates = false;
     let mut iter = args.iter();
     while let Some(a) = iter.next() {
         if a == "--" {
             req.roots.extend(iter.map(Into::into));
             break;
+        } else if a == "--filter" {
+            expr.push_str(iter.next()?.to_str()?);
+            expr.push(';')
+        } else if a == "--duplicates" {
+            duplicates = true
         } else if a == "--exclude" {
             req.exclude.push(iter.next()?.into())
         } else if a == "--cross-mounts" {
@@ -85,7 +92,7 @@ fn parse(args: &[OsString]) -> Option<(ScanRequest, usize)> {
             req.roots.push(a.into())
         }
     }
-    (!req.roots.is_empty()).then_some((req, top))
+    (!req.roots.is_empty()).then_some((req, top, expr, duplicates))
 }
 fn summary(u: Usage) -> String {
     format!(
@@ -98,9 +105,16 @@ fn summary(u: Usage) -> String {
     )
 }
 fn scan(args: &[OsString]) -> ExitCode {
-    let Some((req, limit)) = parse(args) else {
+    let Some((req, limit, expr, duplicates)) = parse(args) else {
         eprintln!("请指定目录并检查选项，参见 --help");
         return ExitCode::from(2);
+    };
+    let filter = match Filter::parse(&expr) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
     };
     let cancel = Arc::new(AtomicBool::new(false));
     if let Err(e) = signal_hook::flag::register(signal_hook::consts::SIGINT, cancel.clone()) {
@@ -131,9 +145,22 @@ fn scan(args: &[OsString]) -> ExitCode {
             ExitCode::FAILURE
         };
     };
-    let Some(a) = snapshot.analyze(None, |_| true, limit, &cancel) else {
+    let Some(a) = snapshot.analyze(None, |n| filter.matches(n), limit, &cancel) else {
         return ExitCode::from(130);
     };
+    if duplicates {
+        let Some(d) = diskcleaner_linux::duplicates::find(&snapshot, &cancel) else {
+            return ExitCode::from(130);
+        };
+        for (index, g) in d.groups.iter().enumerate() {
+            for &i in g {
+                if a.usage[i].files > 0 {
+                    println!("重复组 {} {:?}", index + 1, snapshot.path(i))
+                }
+            }
+        }
+        eprintln!("查重无法核实 {} 项", d.unreadable);
+    }
     println!("合计（字节） {}", summary(a.total));
     for (name, u) in a.categories {
         println!("类别 {name} {}", summary(u))

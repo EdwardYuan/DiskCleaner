@@ -37,3 +37,6 @@ impl Failure {
 
 mod scan;
 pub use scan::*;
+
+mod filter;
+pub use filter::Filter;

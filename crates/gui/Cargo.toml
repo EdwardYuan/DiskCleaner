@@ -8,3 +8,5 @@ workspace = true
 
 [dependencies]
 gtk4 = { version = "0.10", features = ["v4_6"] }
+diskcleaner-core.workspace = true
+diskcleaner-linux.workspace = true

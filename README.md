@@ -1,6 +1,6 @@
 # DiskCleaner
 
-Linux 原生磁盘分析工具。P1 已支持 CLI 只读空间分析；GTK4 仍是启动预览。没有删除功能。
+Linux 原生磁盘分析工具。P3 支持只读命令行分析、GTK4 可视化筛选、内容查重、手动回收及本次会话恢复。没有永久删除入口。
 
 ## 构建和运行
 
@@ -13,7 +13,7 @@ target/debug/diskcleaner-cli check .
 target/debug/diskcleaner-cli mounts
 target/debug/diskcleaner-cli scan --top 5 crates docs
 target/debug/diskcleaner-cli scan --exclude target .
-cargo run --locked -p diskcleaner-gui
+cargo run --locked -p diskcleaner-gui -- crates
 ```
 
 检查命令不遍历目录内容。退出码：0 可读或显示帮助，1 其他 I/O 错误，2 参数错误，3 路径不存在，4 拒绝访问。扫描另有 5（部分完成）、130（取消）。路径参数保留 Linux 原始字节。
@@ -22,12 +22,42 @@ cargo run --locked -p diskcleaner-gui
 
 排行按已分配字节降序，同值按原始路径排序。硬链接每条路径计入逻辑量，已分配空间只归属字节序最小的匹配路径。目录自身开销另列。卷容量与扫描可见量不可直接等同。
 
+## 图形界面
+
+不带参数启动后，选中挂载卷并点击「扫描所选卷」，或用「添加目录」直接扫描。也可以传入一个目录。上方切换类别、扩展名、已分配或逻辑大小，以及层级矩形图、矩形树图、旭日图和仅列表模式。
+
+单击图表目录或在列表中双击目录进入，使用路径栏返回。悬浮查看当前范围占比，灰色小项和零字节文件可从列表查找。列表每页 50 项，键盘方向键选择、Enter 进入目录、Tab 聚焦行末菜单后用空格打开。右键菜单可打开、打开所在目录、复制路径或查看属性。
+
+## 高级筛选与查重
+
+在图形界面输入条件后按回车或「应用」。CLI 例子：
+
+```sh
+target/debug/diskcleaner-cli scan --filter 'glob=*.mp4;size=1048576..' ~/Downloads
+target/debug/diskcleaner-cli scan --filter 'ext=mp3;ext=flac;name=live' ~/Music
+target/debug/diskcleaner-cli scan --duplicates --top 5 ~/Downloads
+```
+
+英文分号分隔条件。name 为名称包含，glob 支持 * 和 ?，re 是正则；这三者为同一名称字段，区分大小写。kind 使用界面类别名，ext 忽略 ASCII 大小写。size 按逻辑字节，mtime 和 atime 分别是修改、访问的 Unix 秒，范围写作下限..上限，含下限、不含上限，可省略一端。同字段条件取并集，不同字段取交集。非法条件拒绝执行。空目录模式独立于文件筛选，不将不可读或含跳过项的目录视为空。
+
+「查重」会读取整个扫描快照中的候选文件内容，按大小、首 4 KiB、完整 BLAKE3、逐字节比对确定独立副本。CLI 的 --filter 只限制输出，不改变查重范围。普通扫描不会读取文件内容。
+
+## 清单与恢复
+
+1. 若需保留副本保护，先点击「查重」。已确认的重复组在当前快照内至少保留一份，切换到所有项目仍生效。未查重的普通回收不会自动读取其他文件比对。
+2. 右键文件或目录选择「加入待清理」。未筛选的目录会整体回收；有筛选时只加入当时匹配的条目。也可以用「加入匹配项」收集当前范围的全部匹配结果。切换子目录和筛选不改变清单，重新扫描会清空清单。右键「保护此路径」在本次会话阻止该路径及其子项被回收。
+3. 在「待清理」中撤选、保存或预览。核对合并后的完整路径，明确确认后才交给 GIO。系统路径、扫描根、身份变化或不可信的目标会被拦截。取消不会回滚已完成项目。部分失败后核对报告，在刷新后的结果中重新选择失败项。
+4. 「恢复」只列本次会话能唯一确认的回收记录，每次选择一项。原位置冲突时不覆盖；无法定位时请查看系统回收站。恢复依赖会话 D-Bus、GVfs 回收站后端和挂载支持。回收不等于立即释放空间。
+
 ## 验证
 
 在普通用户会话运行 [P0 检查脚本](./scripts/check-p0.sh)。窗口冒烟测试额外需要 xvfb、xauth 和 x11-utils，使用独立虚拟显示，结束后关闭测试窗口。
 
 ```sh
 scripts/check-p0.sh
+scripts/check-p2.sh
+# 需要 dbus-run-session 和 GVfs，在临时 HOME 中验证真实回收与恢复
+python3 scripts/check-trash.py
 ```
 
 脚本执行格式检查、Clippy、工作区测试、锁定构建、依赖树和动态链接检查，并验证 CLI 无显示启动、GTK 窗口可见。详细范围见[设计规范](./docs/design.md)和[阶段计划](./docs/development-plan.md)。

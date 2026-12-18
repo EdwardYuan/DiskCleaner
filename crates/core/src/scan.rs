@@ -41,6 +41,11 @@ pub struct Node {
     pub allocated: u64,
     pub identity: (u64, u64),
     pub linked: bool,
+    pub mount: u64,
+    pub modified: i64,
+    pub accessed: i64,
+    pub changed: (i64, i64),
+    pub omitted: bool,
     /// True if this directory could not be completely enumerated.
     pub incomplete: bool,
 }
@@ -76,7 +81,7 @@ pub struct Analysis {
     pub directories: Vec<usize>,
 }
 
-fn category(ext: &OsString) -> &'static str {
+pub fn category(ext: &std::ffi::OsStr) -> &'static str {
     match ext.as_encoded_bytes() {
         b"mp4" | b"mkv" | b"avi" | b"mov" | b"webm" => "视频",
         b"wav" | b"mp3" | b"ogg" | b"flac" => "音频",

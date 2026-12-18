@@ -8,4 +8,5 @@ workspace = true
 
 [dependencies]
 diskcleaner-core.workspace = true
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1", features = ["fs","process"] }
+blake3 = "1"
