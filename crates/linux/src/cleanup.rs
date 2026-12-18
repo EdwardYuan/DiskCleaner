@@ -37,31 +37,91 @@ fn check_path(s: &Snapshot, i: usize, protected: &[PathBuf]) -> Result<(), Strin
     let path = s.path(i);
     let n = &s.nodes()[i];
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    if !path.is_absolute()
-        || n.parent.is_none()
-        || n.incomplete
-        || n.omitted
-        || n.mount == 0
-        || [
-            "/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/opt", "/proc", "/root",
-            "/run", "/sbin", "/sys", "/usr", "/var", "/snap",
-        ]
+    if !path.is_absolute() {
+        return Err("路径不是绝对路径，无法安全回收".into());
+    }
+    if let Some((root, uninstall)) = if path.starts_with("/usr") {
+        Some((
+            "/usr",
+            "请通过软件包管理器卸载对应软件（Debian/Ubuntu 可用 `sudo apt remove <软件包名>`，可先用 `dpkg -S <路径>` 查询软件包）",
+        ))
+    } else if path.starts_with("/opt") {
+        Some((
+            "/opt",
+            "请使用该软件自带的卸载程序或软件包管理器卸载，不要直接删除安装目录",
+        ))
+    } else if path.starts_with("/snap") {
+        Some((
+            "/snap",
+            "请使用 `sudo snap remove <软件名>` 卸载对应 Snap 软件",
+        ))
+    } else {
+        None
+    } {
+        return Err(format!(
+            "位于软件安装目录（{root}），由软件包管理器或安装程序管理，不能直接清理。{uninstall}。如果只想清理该软件的用户数据或缓存，请改为扫描用户目录，在 ~/.config、~/.cache 或 ~/.local/share 下找到与软件同名的目录（部分软件也会使用 ~/.<软件名>）后单独加入待清理或手动删除。"
+        ));
+    }
+    if ["/dev", "/proc", "/sys", "/run"]
         .iter()
         .any(|p| path.starts_with(p))
-        || ["/", "/home", "/tmp", "/mnt", "/media"]
-            .iter()
-            .any(|p| path == Path::new(p))
-        || home.as_ref().is_some_and(|h| {
-            h.starts_with(&path)
-                || [".ssh", ".gnupg", ".local/share/Trash"]
-                    .iter()
-                    .any(|x| path.starts_with(h.join(x)) || h.join(x).starts_with(&path))
-        })
-        || protected
-            .iter()
-            .any(|p| path.starts_with(p) || p.starts_with(&path))
     {
-        return Err("受保护或扫描不完整".into());
+        return Err("位于虚拟文件系统或运行时目录，不是可回收的磁盘数据".into());
+    }
+    if let Some(root) = [
+        "/bin", "/boot", "/etc", "/lib", "/lib32", "/lib64", "/root", "/sbin", "/var",
+    ]
+    .iter()
+    .find(|p| path.starts_with(p))
+    {
+        let hint = if *root == "/var" {
+            "系统日志、缓存等请使用对应的系统工具处理，软件请通过软件包管理器卸载"
+        } else {
+            "请通过系统工具或软件包管理器管理"
+        };
+        return Err(format!(
+            "位于受保护的系统目录（{root}），不能直接清理；{hint}。如果只想清理软件的用户数据或缓存，请改为扫描用户目录，在 ~/.config、~/.cache 或 ~/.local/share 下找到与软件同名的目录后单独加入待清理或手动删除。"
+        ));
+    }
+    if ["/", "/home", "/tmp", "/mnt", "/media"]
+        .iter()
+        .any(|p| path == Path::new(p))
+    {
+        return Err("系统根目录、挂载点或公共目录不能整体回收，请选择其下的具体目录或文件".into());
+    }
+    if let Some(h) = &home {
+        if h.starts_with(&path) {
+            return Err("不能回收当前用户主目录本身或其上级目录".into());
+        }
+        for x in [".ssh", ".gnupg", ".local/share/Trash"] {
+            let sensitive = h.join(x);
+            if path.starts_with(&sensitive) {
+                return Err(format!("位于受保护的用户敏感目录（~/{x}）内，不能清理"));
+            }
+            if sensitive.starts_with(&path) {
+                return Err(format!(
+                    "包含受保护的用户敏感目录（~/{x}），不能整体回收；请进入目录选择其他子项"
+                ));
+            }
+        }
+    }
+    if let Some(p) = protected.iter().find(|p| path.starts_with(p)) {
+        return Err(format!("位于本次会话已保护的路径 {p:?} 内，请先解除保护"));
+    }
+    if let Some(p) = protected.iter().find(|p| p.starts_with(&path)) {
+        return Err(format!("包含本次会话已保护的路径 {p:?}，不能整体回收"));
+    }
+    if n.parent.is_none() {
+        return Err("不能回收扫描根目录本身，请选择其下的具体子项".into());
+    }
+    if n.mount == 0 {
+        return Err("无法确定该路径所属的挂载点，请重新扫描".into());
+    }
+    if n.incomplete {
+        return Err("目录扫描不完整（部分子项不可读或无法枚举），请修复权限后重新扫描".into());
+    }
+    if n.omitted {
+        return Err("目录含扫描时跳过的子项（符号链接、特殊文件、嵌套挂载或排除项），请进入目录选择具体文件".into());
     }
     Ok(())
 }
@@ -260,5 +320,69 @@ impl CleanupPlan {
                 Report { path, state }
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use diskcleaner_core::{Node, SnapshotId};
+
+    fn node(name: &str, parent: Option<usize>, directory: bool) -> Node {
+        Node {
+            name: name.into(),
+            parent,
+            directory,
+            logical: 0,
+            allocated: 0,
+            identity: (0, 0),
+            linked: false,
+            mount: 1,
+            modified: 0,
+            accessed: 0,
+            changed: (0, 0),
+            omitted: false,
+            incomplete: false,
+        }
+    }
+
+    fn freeze_error(path: &str, protected: Vec<PathBuf>, patch: impl FnOnce(&mut Node)) -> String {
+        let mut nodes = vec![node("/", None, true)];
+        let mut parent = 0;
+        for part in Path::new(path)
+            .components()
+            .filter_map(|c| c.as_os_str().to_str())
+            .filter(|p| *p != "/")
+        {
+            nodes.push(node(part, Some(parent), true));
+            parent = nodes.len() - 1;
+        }
+        patch(&mut nodes[parent]);
+        let snap = Arc::new(Snapshot::new(SnapshotId(1), nodes).unwrap());
+        match CleanupPlan::freeze(snap, &[parent].into(), &Duplicates::default(), protected) {
+            Ok(_) => panic!("path should be rejected"),
+            Err(e) => e,
+        }
+    }
+
+    #[test]
+    fn software_install_paths_explain_uninstall_and_user_data() {
+        let e = freeze_error("/usr/share/trae-cn", vec![], |_| {});
+        assert!(e.contains("/usr/share/trae-cn"));
+        assert!(e.contains("卸载") && e.contains("dpkg -S"));
+        assert!(e.contains("~/.config") && e.contains("~/.cache") && e.contains("~/.local/share"));
+        let e = freeze_error("/var/lib/app", vec![], |_| {});
+        assert!(e.contains("系统目录"), "{e}");
+        assert!(!e.contains("扫描不完整"), "{e}");
+    }
+
+    #[test]
+    fn scan_state_and_protected_paths_have_distinct_reasons() {
+        let e = freeze_error("/srv/app", vec![], |n| n.incomplete = true);
+        assert!(e.contains("扫描不完整"), "{e}");
+        let e = freeze_error("/srv/app", vec![], |n| n.omitted = true);
+        assert!(e.contains("跳过的子项"), "{e}");
+        let e = freeze_error("/srv/app/file", vec![PathBuf::from("/srv/app")], |_| {});
+        assert!(e.contains("已保护的路径") && e.contains("/srv/app"), "{e}");
     }
 }
