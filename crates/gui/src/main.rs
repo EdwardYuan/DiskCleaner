@@ -144,6 +144,7 @@ enum Event {
     InspectSpecial,
     Inventory(u64, diskcleaner_linux::special::Inventory),
     SpecialRun(u64, diskcleaner_linux::special::Candidate),
+    SpecialGoMod(u64, Vec<diskcleaner_linux::special::Candidate>),
     AddMatches,
     Find,
     Found(u64, diskcleaner_linux::duplicates::Duplicates),
@@ -1028,6 +1029,7 @@ impl Ui {
                 self.show_special(inventory)
             }
             Event::SpecialRun(rev, item) if rev == self.basket.revision => self.run_special(item),
+            Event::SpecialGoMod(rev, items) if rev == self.basket.revision => self.run_gomod(items),
             Event::Find => self.find_duplicates(),
             Event::Found(ver, d) if ver == self.version => self.found(d),
             Event::Show(restore) => self.review(restore),

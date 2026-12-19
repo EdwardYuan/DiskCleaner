@@ -1,6 +1,7 @@
 use super::*;
 use diskcleaner_core::{i18n::t, trf};
 use diskcleaner_linux::special::{self, Candidate, Category, Inventory, Prepared, Rule};
+use std::fmt::Write as _;
 
 impl Ui {
     pub(super) fn inspect_special(&mut self) {
@@ -37,16 +38,16 @@ impl Ui {
             .transient_for(&self.win)
             .modal(true)
             .title(t("Linux 专项清理", "Linux cleanup"))
-            .default_width(780)
-            .default_height(560)
+            .default_width(820)
+            .default_height(640)
             .build();
         let column = gtk::Box::new(Vertical, 12);
         for edge in ["margin-top", "margin-bottom", "margin-start", "margin-end"] {
             column.set_property(edge, 14)
         }
         let title = label(&trf!(
-            "{} 个候选 · 每次仅处理一个目标",
-            "{} candidates · process one target at a time",
+            "{} 个候选 · 执行前均需确认",
+            "{} candidates · confirmation required before execution",
             inventory.candidates.len()
         ));
         title.add_css_class("title-2");
@@ -62,11 +63,14 @@ impl Ui {
             }
         }
 
-        let notebook = gtk::Notebook::builder()
-            .vexpand(true)
-            .hexpand(true)
-            .build();
+        let notebook = gtk::Notebook::builder().vexpand(true).hexpand(true).build();
         for (category, items) in pages {
+            let tab = gtk::Label::new(Some(category.label()));
+            if category == Category::GoMod {
+                let page = gomod_page(&dialog, self.tx.clone(), self.basket.revision, items);
+                notebook.append_page(&page, Some(&tab));
+                continue;
+            }
             let page = gtk::Box::new(Vertical, 12);
             for edge in ["margin-top", "margin-bottom", "margin-start", "margin-end"] {
                 page.set_property(edge, 12)
@@ -113,7 +117,6 @@ impl Ui {
                             item.describe()
                         );
                         for path in item.paths() {
-                            use std::fmt::Write;
                             let _ = writeln!(text, "{path:?}");
                         }
                         preview.buffer().set_text(&text);
@@ -140,23 +143,62 @@ impl Ui {
                 page.append(&line);
                 page.append(&gtk::Separator::new(Horizontal));
             }
-            let tab = gtk::Label::new(Some(category.label()));
+            notebook.append_page(&scroll(&page), Some(&tab));
+        }
+        if !inventory.notes.is_empty() {
+            let page = gtk::Box::new(Vertical, 10);
+            for edge in ["margin-top", "margin-bottom", "margin-start", "margin-end"] {
+                page.set_property(edge, 12)
+            }
+            for note in inventory.notes {
+                let detail = gtk::Label::new(Some(&note));
+                detail.set_xalign(0.);
+                detail.set_wrap(true);
+                detail.set_wrap_mode(gtk::pango::WrapMode::Char);
+                detail.set_selectable(true);
+                detail.add_css_class("dim-label");
+                page.append(&detail);
+            }
+            let tab = gtk::Label::new(Some(t("其他", "Other")));
             notebook.append_page(&scroll(&page), Some(&tab));
         }
         column.append(&notebook);
-
-        for note in inventory.notes {
-            let detail = gtk::Label::new(Some(&note));
-            detail.set_xalign(0.);
-            detail.set_wrap(true);
-            detail.set_wrap_mode(gtk::pango::WrapMode::Char);
-            detail.add_css_class("dim-label");
-            column.append(&detail);
-        }
         dialog.content_area().append(&column);
         dialog.add_button(t("关闭", "Close"), gtk::ResponseType::Close);
         dialog.connect_response(|d, _| d.close());
         dialog.present();
+    }
+    pub(super) fn run_gomod(&mut self, items: Vec<Candidate>) {
+        self.invalidate();
+        self.basket.busy = true;
+        self.cancel.set_visible(true);
+        self.status.set_text(t(
+            "正在核对并删除所选的 Go 模块…",
+            "Validating and removing the selected Go modules…",
+        ));
+        let (tx, stop, protected) = (
+            self.tx.clone(),
+            self.stop.clone(),
+            self.basket.protected.clone(),
+        );
+        thread::spawn(move || {
+            let report = special::execute_gomod(items, &protected, &stop);
+            let mut text = String::new();
+            for (name, result) in report {
+                match result {
+                    Ok(()) => {
+                        let _ = writeln!(text, "{}", trf!("已删除 {}", "Removed {}", name));
+                    }
+                    Err(e) => {
+                        let _ = writeln!(text, "{}", trf!("失败 {}：{}", "Failed {}: {}", name, e));
+                    }
+                }
+            }
+            if text.is_empty() {
+                text = t("未选择任何 Go 模块", "No Go modules selected").into();
+            }
+            emit(&tx, Event::Completed(text, vec![], None))
+        });
     }
     pub(super) fn run_special(&mut self, item: Candidate) {
         self.invalidate();
@@ -184,4 +226,245 @@ impl Ui {
             emit(&tx, Event::Completed(text, vec![], None))
         });
     }
+}
+
+/// Go module cache page: check packages, add them to the cleanup list, then clean
+/// the list after one explicit confirmation. Deletion happens only after the
+/// dialog closes and the background thread re-verifies every package.
+fn gomod_page(
+    dialog: &gtk::Dialog,
+    tx: Sender<Event>,
+    revision: u64,
+    items: Vec<Candidate>,
+) -> gtk::Box {
+    let page = gtk::Box::new(Vertical, 10);
+    for edge in ["margin-top", "margin-bottom", "margin-start", "margin-end"] {
+        page.set_property(edge, 12)
+    }
+    page.set_vexpand(true);
+    page.set_hexpand(true);
+    let root = items
+        .first()
+        .and_then(|item| item.gomod_root())
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    let header = label(&trf!(
+        "Go 模块缓存：{}\n共 {} 个包 · 勾选后点「加入清理项」，再点「清理」",
+        "Go module cache: {}\n{} packages · check items, choose \"Add to cleanup list\", then \"Clean\"",
+        root,
+        items.len()
+    ));
+    header.set_wrap(true);
+    header.set_wrap_mode(gtk::pango::WrapMode::Char);
+    header.set_selectable(true);
+    page.append(&header);
+
+    let items = Rc::new(items);
+    let base: Rc<Vec<String>> = Rc::new(
+        items
+            .iter()
+            .map(|item| {
+                format!(
+                    "{} · {}",
+                    item.target(),
+                    bytes(item.size().unwrap_or_default())
+                )
+            })
+            .collect(),
+    );
+    let texts: Vec<&str> = base.iter().map(String::as_str).collect();
+    let labels = gtk::StringList::new(&texts);
+    let selection = gtk::NoSelection::new(Some(labels.clone()));
+    let checked: Rc<RefCell<std::collections::BTreeSet<usize>>> =
+        Rc::new(RefCell::new(Default::default()));
+    let pending: Rc<RefCell<std::collections::BTreeSet<usize>>> =
+        Rc::new(RefCell::new(Default::default()));
+    let keys: Rc<Vec<usize>> = Rc::new((0..items.len()).collect());
+    let factory = gtk::SignalListItemFactory::new();
+    {
+        let checked = checked.clone();
+        let pending = pending.clone();
+        let keys = keys.clone();
+        factory.connect_setup(move |_, item| {
+            let row = gtk::Box::new(Horizontal, 8);
+            let check = gtk::CheckButton::new();
+            let item_ref = item.downgrade();
+            let checked = checked.clone();
+            let pending = pending.clone();
+            let keys = keys.clone();
+            check.connect_toggled(move |button| {
+                if let Some(row) = item_ref.upgrade()
+                    && let Some(&index) = keys.get(row.position() as usize)
+                    && !pending.borrow().contains(&index)
+                {
+                    if button.is_active() {
+                        checked.borrow_mut().insert(index);
+                    } else {
+                        checked.borrow_mut().remove(&index);
+                    }
+                }
+            });
+            row.append(&check);
+            let title = label("");
+            title.set_hexpand(true);
+            title.set_selectable(true);
+            row.append(&title);
+            item.set_child(Some(&row));
+        });
+    }
+    {
+        let checked = checked.clone();
+        let pending = pending.clone();
+        let keys = keys.clone();
+        factory.connect_bind(move |_, item| {
+            if let Some(value) = item.item().and_downcast::<gtk::StringObject>()
+                && let Some(row) = item.child()
+                && let Some(title) = row.last_child().and_downcast::<gtk::Label>()
+            {
+                let Some(&index) = keys.get(item.position() as usize) else {
+                    return;
+                };
+                let waiting = pending.borrow().contains(&index);
+                if let Some(check) = row.first_child().and_downcast::<gtk::CheckButton>() {
+                    let wanted = !waiting && checked.borrow().contains(&index);
+                    if check.is_active() != wanted {
+                        check.set_active(wanted);
+                    }
+                    check.set_sensitive(!waiting);
+                }
+                title.set_text(&value.string());
+                title.set_tooltip_text(Some(&value.string()));
+            }
+        });
+    }
+    let list = gtk::ListView::new(Some(selection), Some(factory));
+    page.append(&scroll(&list));
+
+    let footer = gtk::Box::new(Horizontal, 8);
+    let status = label(t("清理项：0 个包", "Cleanup list: 0 packages"));
+    status.set_hexpand(true);
+    status.add_css_class("dim-label");
+    footer.append(&status);
+    let clean = gtk::Button::with_label(t("清理", "Clean"));
+    clean.set_sensitive(false);
+    {
+        let parent = dialog.downgrade();
+        let tx = tx.clone();
+        let items = items.clone();
+        let pending = pending.clone();
+        clean.connect_clicked(move |_| {
+            let chosen: Vec<Candidate> = pending
+                .borrow()
+                .iter()
+                .map(|&index| items[index].clone())
+                .collect();
+            if chosen.is_empty() {
+                return;
+            }
+            let Some(owner) = parent.upgrade() else {
+                return;
+            };
+            let total: u128 = chosen.iter().filter_map(|item| item.size()).sum();
+            let mut text = trf!(
+                "确认删除以下 {} 个 Go 模块（共 {}）？\n删除不可恢复，之后构建时会按需重新下载。\n\n",
+                "Delete the following {} Go modules ({} total)?\nDeletion is irreversible; they will be downloaded again when needed.\n\n",
+                chosen.len(),
+                bytes(total)
+            );
+            for item in &chosen {
+                let _ = writeln!(text, "{}", item.target());
+            }
+            let confirm = gtk::Dialog::builder()
+                .transient_for(&owner)
+                .modal(true)
+                .title(t("确认清理 Go 模块", "Confirm Go module cleanup"))
+                .default_width(680)
+                .default_height(390)
+                .build();
+            let preview = gtk::TextView::builder()
+                .editable(false)
+                .wrap_mode(gtk::WrapMode::Char)
+                .build();
+            preview.buffer().set_text(&text);
+            confirm.content_area().append(&scroll(&preview));
+            confirm.add_button(t("取消", "Cancel"), gtk::ResponseType::Cancel);
+            confirm
+                .add_button(t("确认清理", "Clean"), gtk::ResponseType::Accept)
+                .add_css_class("destructive-action");
+            confirm.set_default_response(gtk::ResponseType::Cancel);
+            let tx = tx.clone();
+            confirm.connect_response(move |d, r| {
+                d.close();
+                if r == gtk::ResponseType::Accept {
+                    owner.close();
+                    emit(&tx, Event::SpecialGoMod(revision, chosen.clone()))
+                }
+            });
+            confirm.present();
+        });
+    }
+    let add = gtk::Button::with_label(t("加入清理项", "Add to cleanup list"));
+    {
+        let checked = checked.clone();
+        let pending = pending.clone();
+        let labels = labels.clone();
+        let base = base.clone();
+        let items = items.clone();
+        let status = status.clone();
+        let clean = clean.clone();
+        add.connect_clicked(move |_| {
+            let picked: Vec<usize> = std::mem::take(&mut *checked.borrow_mut())
+                .into_iter()
+                .collect();
+            if picked.is_empty() {
+                status.set_text(t("请先勾选要清理的包", "Check the packages to clean first"));
+                return;
+            }
+            let mut newly = Vec::new();
+            {
+                let mut waiting = pending.borrow_mut();
+                for index in picked {
+                    if waiting.insert(index) {
+                        newly.push(index);
+                    }
+                }
+            }
+            if newly.is_empty() {
+                status.set_text(t(
+                    "所选包已在清理项中",
+                    "The selected packages are already in the cleanup list",
+                ));
+                return;
+            }
+            let added = newly.len();
+            for index in newly {
+                let text = format!(
+                    "{} · {}",
+                    base[index],
+                    t("已加入清理项", "added to cleanup list")
+                );
+                labels.splice(index as u32, 1, &[text.as_str()]);
+            }
+            let (count, total) = {
+                let waiting = pending.borrow();
+                let total: u128 = waiting
+                    .iter()
+                    .filter_map(|&index| items[index].size())
+                    .sum();
+                (waiting.len(), total)
+            };
+            status.set_text(&trf!(
+                "清理项：{} 个包 · {}（本次加入 {} 个）",
+                "Cleanup list: {} packages · {} ({} added now)",
+                count,
+                bytes(total),
+                added
+            ));
+            clean.set_sensitive(true);
+        });
+    }
+    footer.append(&add);
+    footer.append(&clean);
+    page.append(&footer);
+    page
 }

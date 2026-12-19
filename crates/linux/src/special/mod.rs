@@ -1,6 +1,7 @@
 //! Offline discovery is separate from single-target, explicitly confirmed actions.
 mod cache;
 mod commands;
+mod gomod;
 mod system;
 use crate::cleanup::CleanupPlan;
 use diskcleaner_core::{i18n::t, trf};
@@ -28,6 +29,7 @@ pub enum Rule {
     Npm,
     Build,
     Dependency,
+    GoMod,
     Font,
     Apt,
     Snap,
@@ -89,6 +91,13 @@ impl Rule {
                 t(
                     "项目依赖，可能包含本地修改，仅供检查",
                     "Project dependencies; may contain local modifications and is for inspection only",
+                ),
+            ),
+            GoMod => (
+                "gomod.v1",
+                t(
+                    "Go 模块缓存中已下载的模块，删除后需要时重新下载",
+                    "Downloaded Go modules in the module cache; downloaded again when needed",
                 ),
             ),
             Font => (
@@ -161,6 +170,7 @@ impl Rule {
         match self {
             Thumbnail | Firefox | Chromium | Pip | Npm => Category::ApplicationCache,
             Build | Dependency => Category::ProjectCache,
+            GoMod => Category::GoMod,
             Font => Category::SystemCache,
             Apt => Category::AptCache,
             Journal => Category::SystemLog,
@@ -175,6 +185,7 @@ impl Rule {
 pub enum Category {
     ApplicationCache,
     ProjectCache,
+    GoMod,
     SystemCache,
     AptCache,
     SystemLog,
@@ -187,6 +198,7 @@ impl Category {
         match self {
             Self::ApplicationCache => t("应用缓存", "Application cache"),
             Self::ProjectCache => t("项目缓存", "Project cache"),
+            Self::GoMod => t("Go mod", "Go mod"),
             Self::SystemCache => t("系统缓存", "System cache"),
             Self::AptCache => t("APT 缓存", "APT cache"),
             Self::SystemLog => t("系统日志", "System logs"),
@@ -204,6 +216,10 @@ enum Action {
     },
     Admin,
     Tool,
+    /// A downloaded Go module: its extracted directory and cache/download metadata.
+    GoMod {
+        root: PathBuf,
+    },
     Inspect,
 }
 #[derive(Debug, Clone, Eq, PartialEq)]
@@ -228,6 +244,16 @@ impl Candidate {
     pub fn paths(&self) -> &[PathBuf] {
         &self.paths
     }
+    pub fn size(&self) -> Option<u128> {
+        self.bytes
+    }
+    /// Module cache root for Go modules, used to describe and verify the scope.
+    pub fn gomod_root(&self) -> Option<&Path> {
+        match &self.action {
+            Action::GoMod { root } => Some(root),
+            _ => None,
+        }
+    }
     pub fn actionable(&self) -> bool {
         self.action != Action::Inspect
             && (self.action != Action::Admin || commands::trusted(HELPER))
@@ -244,6 +270,10 @@ impl Candidate {
                 "Admin authorization · irreversible",
             ),
             Action::Tool => t("高风险 · 不可恢复", "High risk · irreversible"),
+            Action::GoMod { .. } => t(
+                "不可恢复 · 按需重新下载",
+                "Irreversible · downloaded again when needed",
+            ),
             Action::Inspect => t("只读", "Read-only"),
         };
         let amount = self
@@ -279,6 +309,7 @@ impl Inventory {
 pub fn user_files(project: Option<&Path>, protected: &[PathBuf], stop: &AtomicBool) -> Inventory {
     let mut result = Inventory::default();
     cache::discover(project, now(), protected, stop, &mut result);
+    gomod::discover(protected, stop, &mut result);
     result.normalize();
     result
 }
@@ -286,6 +317,7 @@ pub fn discover(project: Option<&Path>, protected: &[PathBuf], stop: &AtomicBool
     let mut result = Inventory::default();
     let time = now();
     cache::discover(project, time, protected, stop, &mut result);
+    gomod::discover(protected, stop, &mut result);
     for rule in [Font, Apt, Journal] {
         if stop.load(Ordering::Relaxed) {
             return Inventory::default();
@@ -325,6 +357,16 @@ pub fn execute(
         Action::Inspect => Err(t("此项只供检查", "This item is for inspection only").into()),
         Action::Files { .. } => cache::prepare(&item, protected, stop).map(Prepared::Files),
         Action::Tool => commands::execute(&commands::Local, &item, stop).map(Prepared::External),
+        Action::GoMod { .. } => {
+            let mut report = gomod::execute(vec![item], protected, stop);
+            match report.pop().map(|(_, result)| result) {
+                Some(Ok(())) => Ok(Prepared::External(
+                    t("已删除 Go 模块", "Go module removed").into(),
+                )),
+                Some(Err(e)) => Err(e),
+                None => Err(t("未处理任何目标", "No target was processed").into()),
+            }
+        }
         Action::Admin => {
             if matches!(item.rule, Font | Apt | Journal)
                 && system::inspect(item.rule, now(), protected)?.as_ref() != Some(&item)
@@ -340,6 +382,16 @@ pub fn execute(
             commands::authorize(&item).map(Prepared::External)
         }
     }
+}
+/// Remove the given Go modules after re-verifying every target and the fingerprint
+/// captured at discovery. Deletion is irreversible because module directories are
+/// read-only and cannot be moved to the system trash on all backends.
+pub fn execute_gomod(
+    items: Vec<Candidate>,
+    protected: &[PathBuf],
+    stop: &AtomicBool,
+) -> Vec<(String, Result<(), String>)> {
+    gomod::execute(items, protected, stop)
 }
 pub use cache::check_browser;
 pub(crate) use cache::scheduled_thumbnails;
