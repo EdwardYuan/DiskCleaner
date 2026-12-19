@@ -5,7 +5,7 @@ use std::{
     fs::{File, Metadata, OpenOptions},
     io::{self, Read},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
-    path::Path,
+    path::{Component, Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -31,13 +31,15 @@ fn check(f: &File, n: &Node) -> io::Result<()> {
         Err(io::ErrorKind::InvalidData.into())
     }
 }
+const SAMPLE_BYTES: u64 = 4096;
+
 fn hash(s: &Snapshot, i: usize, sample: bool, c: &AtomicBool) -> io::Result<blake3::Hash> {
     let n = &s.nodes()[i];
     let mut f = open(&s.path(i), n)?;
     let mut h = blake3::Hasher::new();
     let mut buf = [0; 65536];
     let mut left = if sample {
-        n.logical.min(4096)
+        n.logical.min(SAMPLE_BYTES)
     } else {
         n.logical
     };
@@ -83,6 +85,39 @@ pub struct Duplicates {
     pub groups: Vec<Vec<usize>>,
     pub unreadable: usize,
 }
+/// Keep one prefix per parent rather than allocating a full path for each
+/// member of a large group. Preserve PathBuf component ordering.
+fn sort_paths(snapshot: &Snapshot, group: &mut [usize]) {
+    if group.len() < 4096 {
+        group.sort_by_cached_key(|&i| snapshot.path(i));
+        return;
+    }
+    let nodes = snapshot.nodes();
+    let mut prefixes = HashMap::new();
+    for &index in group.iter() {
+        if let Some(parent) = nodes[index].parent {
+            prefixes
+                .entry(parent)
+                .or_insert_with(|| snapshot.path(parent));
+        }
+    }
+    group.sort_unstable_by(|&a, &b| {
+        let (left, right) = (&nodes[a], &nodes[b]);
+        if left.parent == right.parent {
+            return left.name.cmp(&right.name);
+        }
+        let prefix = |parent: Option<usize>| {
+            parent
+                .and_then(|index| prefixes.get(&index))
+                .map_or(Path::new(""), PathBuf::as_path)
+        };
+        let (x, y) = (prefix(left.parent), prefix(right.parent));
+        x.components()
+            .chain([Component::Normal(&left.name)])
+            .cmp(y.components().chain([Component::Normal(&right.name)]))
+    });
+}
+
 /// Compare independent regular files in a snapshot; no partial groups on cancellation.
 pub fn find(s: &Snapshot, c: &AtomicBool) -> Option<Duplicates> {
     let mut sizes = HashMap::<u64, Vec<usize>>::new();
@@ -100,6 +135,11 @@ pub fn find(s: &Snapshot, c: &AtomicBool) -> Option<Duplicates> {
     for sample in [true, false] {
         let mut next = vec![];
         for group in groups {
+            // These groups have already hashed every byte on the sampling pass.
+            if !sample && s.nodes()[group[0]].logical <= SAMPLE_BYTES {
+                next.push(group);
+                continue;
+            }
             let mut by_hash = HashMap::<_, Vec<usize>>::new();
             for i in group {
                 if c.load(Ordering::Relaxed) {
@@ -115,7 +155,7 @@ pub fn find(s: &Snapshot, c: &AtomicBool) -> Option<Duplicates> {
         groups = next;
     }
     for mut g in groups {
-        g.sort_by_cached_key(|&i| s.path(i));
+        sort_paths(s, &mut g);
         let first = g[0];
         let mut confirmed = vec![first];
         for &i in &g[1..] {
@@ -134,4 +174,47 @@ pub fn find(s: &Snapshot, c: &AtomicBool) -> Option<Duplicates> {
     }
     report.groups.sort_by_cached_key(|g| s.path(g[0]));
     (!c.load(Ordering::Relaxed)).then_some(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use diskcleaner_core::SnapshotId;
+
+    #[test]
+    fn shared_prefix_order_matches_full_raw_paths() {
+        let make_node = |name: String, parent, directory| Node {
+            name: name.into(),
+            parent,
+            directory,
+            logical: 0,
+            allocated: 0,
+            identity: (0, 0),
+            linked: false,
+            mount: 1,
+            modified: 0,
+            accessed: 0,
+            changed: (0, 0),
+            omitted: false,
+            incomplete: false,
+        };
+        let mut nodes = vec![
+            make_node("/base".into(), None, true),
+            make_node("a".into(), Some(0), true),
+        ];
+        for i in 0..4200 {
+            let (name, parent) = if i % 2 == 0 {
+                (format!("a.{i:04}"), 0)
+            } else {
+                (format!("{i:04}"), 1)
+            };
+            nodes.push(make_node(name, Some(parent), false));
+        }
+        let snapshot = Snapshot::new(SnapshotId(1), nodes).unwrap();
+        let mut indices: Vec<_> = (2..4202).rev().collect();
+        let mut expected = indices.clone();
+        expected.sort_by_cached_key(|&i| snapshot.path(i));
+        sort_paths(&snapshot, &mut indices);
+        assert_eq!(indices, expected);
+    }
 }

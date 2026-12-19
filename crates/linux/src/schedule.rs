@@ -104,7 +104,10 @@ fn units(cli: &Path, at: &str) -> Result<(String, String)> {
     let path = cli
         .to_str()
         .ok_or(tt("程序路径需要 UTF-8", "Program path must be valid UTF-8"))?;
-    if !cli.is_absolute() || path.contains(['\n', '\r', '"', '\\', '%', '$']) {
+    if !cli.is_absolute()
+        || path.chars().any(char::is_control)
+        || path.contains(['\n', '\r', '"', '\\', '%', '$'])
+    {
         return Err(tt(
             "程序路径含不支持的字符",
             "Program path contains unsupported characters",
@@ -113,7 +116,7 @@ fn units(cli: &Path, at: &str) -> Result<(String, String)> {
     }
     Ok((
         format!(
-            "{HEADER}[Unit]\nDescription=DiskCleaner daily scan\n[Service]\nType=oneshot\nUMask=0077\nNoNewPrivileges=yes\nExecStart=\"{path}\" scheduled-run\n"
+            "{HEADER}[Unit]\nDescription=DiskCleaner daily scan\nConditionFileIsExecutable={path}\n[Service]\nType=oneshot\nUMask=0077\nNoNewPrivileges=yes\nExecStart=\"{path}\" scheduled-run\n"
         ),
         format!(
             "{HEADER}[Unit]\nDescription=DiskCleaner daily timer\n[Timer]\nOnCalendar=*-*-* {at}:00 UTC\nPersistent=false\nAccuracySec=1min\n[Install]\nWantedBy=timers.target\n"

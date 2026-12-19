@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=DiskCleaner
+Comment=Analyze disk usage and review cleanup candidates
+Comment[zh_CN]=分析磁盘空间并检查可清理项目
+Exec=diskcleaner-gui
+Icon=io.diskcleaner.DiskCleaner
+Terminal=false
+Categories=System;Utility;

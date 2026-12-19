@@ -273,3 +273,98 @@ fn filtered_selection_never_includes_parent() {
     .unwrap();
     assert_eq!(empty.selection(0), [4]);
 }
+
+#[test]
+#[ignore = "release-mode Cairo draw benchmark"]
+fn chart_resize_benchmark() {
+    use gtk::cairo::{Context, Format, ImageSurface};
+
+    let mut nodes = Vec::new();
+    for (name, parent, directory, logical) in std::iter::once(("root".to_owned(), None, true, 0))
+        .chain((0..800).map(|i| (format!("entry-{i:04}.txt"), Some(0), false, 512 + i * 32)))
+    {
+        nodes.push(Node {
+            name: name.into(),
+            parent,
+            directory,
+            logical,
+            allocated: logical,
+            identity: (0, nodes.len() as u64),
+            linked: false,
+            mount: 1,
+            modified: 0,
+            accessed: 0,
+            changed: (0, 0),
+            omitted: false,
+            incomplete: false,
+        });
+    }
+    let snapshot = Arc::new(Snapshot::new(SnapshotId(1), nodes).unwrap());
+    let view = View::build(snapshot, Query::default(), &AtomicBool::new(false)).unwrap();
+    let surface = ImageSurface::create(Format::ARgb32, 1280, 820).unwrap();
+    let context = Context::new(&surface).unwrap();
+    for mode in 0..3 {
+        for round in 1..=5 {
+            let mut samples = Vec::new();
+            for step in 0..60 {
+                let start = Instant::now();
+                let tiles = chart::layout(&view, mode, 1020. + f64::from(step) * 4., 780.);
+                chart::draw(&context, &view, &tiles, Some(300));
+                surface.flush();
+                samples.push(start.elapsed().as_secs_f64() * 1000.);
+            }
+            samples.sort_by(f64::total_cmp);
+            println!(
+                "mode={mode} round={round} median_ms={:.3} p95_ms={:.3} max_ms={:.3}",
+                samples[30], samples[56], samples[59]
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs Xvfb and the disposable million-file fixture"]
+fn snapshot_resident_benchmark() {
+    fn resident_kib() -> u64 {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        status
+            .lines()
+            .find_map(|line| line.strip_prefix("VmRSS:"))
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+    }
+
+    let root = std::env::var_os("DISKCLEANER_BENCH_TREE").unwrap().into();
+    gtk::init().unwrap();
+    let app = gtk::Application::builder()
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    app.register(None::<&gio::Cancellable>).unwrap();
+    let ui = setup(&app);
+    until(|| ui.borrow().win.is_mapped());
+    let before = resident_kib();
+    let started = Instant::now();
+    ui.borrow_mut().scan(root);
+    let ctx = glib::MainContext::default();
+    while ui.borrow().view.is_none() {
+        assert!(
+            started.elapsed() < Duration::from_secs(45),
+            "view not ready"
+        );
+        ctx.iteration(false);
+        thread::sleep(Duration::from_millis(2));
+    }
+    let resident = resident_kib();
+    let files = ui.borrow().view.as_ref().unwrap().data.total.files;
+    assert_eq!(files, 1_000_000);
+    println!(
+        "gui_snapshot files={files} seconds={:.3} initial_kib={before} resident_kib={resident} delta_kib={}",
+        started.elapsed().as_secs_f64(),
+        resident.saturating_sub(before),
+    );
+    ui.borrow().win.close();
+}

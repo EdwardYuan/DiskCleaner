@@ -112,6 +112,10 @@ target/debug/diskcleaner-cli schedule disable
 
 定时器依赖 systemd 用户会话和稳定的 CLI 路径。每次只允许一个实例，超过 15 分钟窗口不补执行；撤权会阻止后续回收，不回滚已完成项。缺少用户管理器时仍可手动扫描、保存和导出。
 
+## deb 安装包
+
+P6 的 amd64 候选包在 Ubuntu 22.04 上构建。参见[安装、卸载、兼容矩阵及性能记录](./docs/p6-release.md)。不要把容器中的 X11、Wayland 测试视作 GNOME/KDE 完整兼容性认证。
+
 ## 验证
 
 在普通用户会话运行 [P0 检查脚本](./scripts/check-p0.sh)。窗口冒烟测试额外需要 xvfb、xauth 和 x11-utils，使用独立虚拟显示，结束后关闭测试窗口。
