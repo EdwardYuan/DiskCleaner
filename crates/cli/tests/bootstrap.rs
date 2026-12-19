@@ -391,22 +391,42 @@ fn directory_drift_protection_and_retry() {
 fn untrusted_parent_and_omitted_children_are_blocked() {
     use std::os::unix::fs::{PermissionsExt, symlink};
     let env = Sandbox::new();
-    let dir = env.root.join("shared");
-    fs::create_dir(&dir).unwrap();
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o770)).unwrap();
-    fs::write(dir.join("child"), b"keep").unwrap();
-    symlink(&env.root, dir.join("alias")).unwrap();
+
+    // A directory with a skipped (symlink) child cannot be selected whole.
+    let shared = env.root.join("shared");
+    fs::create_dir(&shared).unwrap();
+    fs::set_permissions(&shared, fs::Permissions::from_mode(0o777)).unwrap();
+    fs::write(shared.join("child"), b"keep").unwrap();
+    symlink(&env.root, shared.join("alias")).unwrap();
+
+    // Group-writable by the user's own primary group is not "shared writable".
+    let own = env.root.join("own");
+    fs::create_dir(&own).unwrap();
+    fs::set_permissions(&own, fs::Permissions::from_mode(0o770)).unwrap();
+    fs::write(own.join("item"), b"keep").unwrap();
+
     let s = snapshot(&env);
     let groups = Duplicates::default();
     assert!(
         CleanupPlan::freeze(s.clone(), &[index(&s, "shared")].into(), &groups, vec![]).is_err()
     );
+
+    // A file inside a world-writable (non-sticky) parent is skipped: any other
+    // user could replace the path between validation and the GIO call.
     let plan =
         CleanupPlan::freeze(s.clone(), &[index(&s, "child")].into(), &groups, vec![]).unwrap();
     assert!(matches!(
         plan.execute(&AtomicBool::new(false), |_| panic!("untrusted"))[0].state,
         State::Skipped(_)
     ));
+
+    // The same selection through a private-group-writable parent reaches the backend.
+    let plan =
+        CleanupPlan::freeze(s.clone(), &[index(&s, "item")].into(), &groups, vec![]).unwrap();
+    assert_eq!(
+        plan.execute(&AtomicBool::new(false), |_| Ok(()))[0].state,
+        State::Recycled
+    );
 }
 
 #[test]

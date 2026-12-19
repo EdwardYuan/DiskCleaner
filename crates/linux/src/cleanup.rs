@@ -192,6 +192,17 @@ fn check_path(s: &Snapshot, i: usize, protected: &[PathBuf]) -> Result<(), Strin
     }
     Ok(())
 }
+/// An ancestor directory is "shared writable" when someone other than the
+/// current user can rename or replace its entries, which would let that user
+/// redirect the path between validation and the GIO call. A sticky bit makes
+/// entry removal owner-only, so sticky directories stay allowed even when
+/// world-writable. The group-write bit is only a risk when the directory's
+/// group is not the user's own primary group: Ubuntu and Debian default to a
+/// private per-user primary group, where group-write grants access to no one
+/// else. A shared primary group remains an accepted edge case.
+fn writable_by_others(mode: u32, gid: u32, egid: u32) -> bool {
+    mode & 0o1000 == 0 && (mode & 0o002 != 0 || mode & 0o020 != 0 && gid != egid)
+}
 fn verify(s: &Snapshot, i: usize) -> Result<(), String> {
     let p = s.path(i);
     let n = &s.nodes()[i];
@@ -212,7 +223,7 @@ fn verify(s: &Snapshot, i: usize) -> Result<(), String> {
         let d = fs::symlink_metadata(s.path(j)).map_err(|e| e.to_string())?;
         if !d.is_dir()
             || (d.dev(), d.ino()) != s.nodes()[j].identity
-            || d.mode() & 0o022 != 0 && d.mode() & 0o1000 == 0
+            || writable_by_others(d.mode(), d.gid(), rustix::process::getegid().as_raw())
         {
             return Err(t(
                 "父目录已变化或可被其他用户写入",
@@ -466,6 +477,23 @@ mod tests {
             Ok(_) => panic!("path should be rejected"),
             Err(e) => e,
         }
+    }
+
+    #[test]
+    fn shared_writable_parent_ignores_the_users_own_primary_group() {
+        let egid = 1000;
+        // World-writable without sticky is shared regardless of group.
+        assert!(writable_by_others(0o777, egid, egid));
+        assert!(writable_by_others(0o777, egid + 1, egid));
+        // Sticky protects entry ownership even when world-writable.
+        assert!(!writable_by_others(0o1777, egid, egid));
+        assert!(!writable_by_others(0o1777, egid + 1, egid));
+        // The user's own primary group is not "others".
+        assert!(!writable_by_others(0o775, egid, egid));
+        // Any other group with the group-write bit is shared.
+        assert!(writable_by_others(0o775, egid + 1, egid));
+        // No group/other write is safe.
+        assert!(!writable_by_others(0o755, egid + 1, egid));
     }
 
     #[test]
