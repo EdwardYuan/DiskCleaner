@@ -1,9 +1,48 @@
 #!/bin/sh
 # Run in the oldest supported build environment (Ubuntu 22.04).
+# 显示上次的版本号并提示输入新的版本号；也可传入版本号跳过输入：
+#   scripts/build-deb.sh [版本号] [输出目录]
 set -eu
-version=${1:-0.1.0}
 out=${2:-target/dist}
-dpkg --validate-version "$version"
+
+last_version() {
+    candidate=
+    if [ -d "$out" ]; then
+        latest=$(ls -1t "$out"/diskcleaner_*_*.deb 2>/dev/null | head -n 1 || true)
+        if [ -n "$latest" ]; then
+            base=${latest##*/}
+            rest=${base#diskcleaner_}
+            candidate=${rest%%_*}
+            dpkg --validate-version "$candidate" 2>/dev/null || candidate=
+        fi
+    fi
+    if [ -z "$candidate" ] && [ -f Cargo.toml ]; then
+        candidate=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml | head -n 1)
+        dpkg --validate-version "$candidate" 2>/dev/null || candidate=
+    fi
+    printf '%s' "${candidate:-0.1.0}"
+}
+
+previous=$(last_version)
+echo "上次版本号: $previous"
+if [ $# -ge 1 ] && [ -n "$1" ]; then
+    version=$1
+    dpkg --validate-version "$version"
+else
+    while :; do
+        printf '请输入新的版本号（直接回车沿用 %s）: ' "$previous"
+        if ! IFS= read -r input; then
+            echo "未读取到新的版本号" >&2
+            exit 1
+        fi
+        version=${input:-$previous}
+        if dpkg --validate-version "$version" 2>/dev/null; then
+            break
+        fi
+        echo "版本号无效: $version，请重新输入" >&2
+    done
+fi
+echo "构建版本: $version"
 arch=$(dpkg --print-architecture)
 desktop=io.diskcleaner.DiskCleaner
 cargo build --workspace --locked --release
