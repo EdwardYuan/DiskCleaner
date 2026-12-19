@@ -1,6 +1,6 @@
 //! Append-only scan records. A history row never confers authority to modify a path.
 mod report;
-use diskcleaner_core::{Analysis, Outcome, ScanRequest, Snapshot, Status};
+use diskcleaner_core::{Analysis, Outcome, ScanRequest, Snapshot, Status, i18n::t, trf};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use std::{
@@ -17,7 +17,11 @@ use std::{
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 pub(crate) fn private_dir(path: &Path) -> Result<()> {
     if !path.is_absolute() {
-        return Err("状态目录必须是绝对路径".into());
+        return Err(t(
+            "状态目录必须是绝对路径",
+            "State directory must be an absolute path",
+        )
+        .into());
     }
     fs::DirBuilder::new()
         .recursive(true)
@@ -25,7 +29,12 @@ pub(crate) fn private_dir(path: &Path) -> Result<()> {
         .create(path)?;
     let m = path.symlink_metadata()?;
     if !m.is_dir() || m.uid() != rustix::process::geteuid().as_raw() || m.mode() & 0o077 != 0 {
-        return Err(format!("目录必须为当前用户独占：{path:?}").into());
+        return Err(trf!(
+            "目录必须为当前用户独占：{:?}",
+            "Directory must be private to the current user: {:?}",
+            path
+        )
+        .into());
     }
     Ok(())
 }
@@ -34,7 +43,7 @@ pub fn state_dir() -> Result<PathBuf> {
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/state")))
-        .ok_or("未设置 HOME")?;
+        .ok_or(t("未设置 HOME", "HOME is not set"))?;
     let path = base.join("diskcleaner");
     private_dir(&path)?;
     Ok(path)
@@ -123,7 +132,7 @@ impl Context {
                 "rules":1,"filter":"","basis":"logical and allocated bytes; directories separate"
             }),
             skipped: json!({"counts":out.skipped,"errors":errors}),
-            result: format!("{:?} · 仅扫描", out.status),
+            result: trf!("{:?} · 仅扫描", "{:?} · scan only", out.status),
         }
     }
 }
@@ -144,10 +153,14 @@ impl std::fmt::Display for Summary {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "#{} · {} UTC 秒 · {} · {:?} · {} 文件 / {} B",
+            "#{} · {} UTC seconds · {} · {:?} · {} files / {} B",
             self.id,
             self.timestamp,
-            if self.complete { "完整" } else { "部分" },
+            if self.complete {
+                t("完整", "complete")
+            } else {
+                t("部分", "partial")
+            },
             self.root,
             self.files,
             self.allocated
@@ -174,7 +187,14 @@ fn migrate(db: &mut Connection) -> Result<()> {
             PRAGMA user_version=1;",
         )?,
         1 => {}
-        _ => return Err(format!("不支持的历史格式 {version}，未改写数据库").into()),
+        _ => {
+            return Err(trf!(
+                "不支持的历史格式 {}，未改写数据库",
+                "Unsupported history format {}; database was not modified",
+                version
+            )
+            .into());
+        }
     }
     tx.commit()?;
     Ok(())
@@ -197,7 +217,7 @@ impl Store {
             || m.mode() & 0o077 != 0
             || m.uid() != rustix::process::geteuid().as_raw()
         {
-            return Err("历史文件权限不安全".into());
+            return Err(t("历史文件权限不安全", "History file permissions are unsafe").into());
         }
         let mut db = Connection::open(file)?;
         db.busy_timeout(Duration::from_secs(3))?;
@@ -217,7 +237,7 @@ impl Store {
         visible: impl Fn(usize) -> bool,
     ) -> Result<i64> {
         if root >= snap.nodes().len() || a.usage.len() != snap.nodes().len() {
-            return Err("快照与统计不匹配".into());
+            return Err(t("快照与统计不匹配", "Snapshot and analysis do not match").into());
         }
         let tx = self.db.transaction()?;
         let total = a.total;
@@ -273,8 +293,13 @@ impl Store {
                 timestamp: r.get(1)?,
                 complete: r.get(2)?,
                 root: path(r.get(3)?),
-                files: meta["files"].as_u64().ok_or("计数无效")?,
-                allocated: meta["allocated"].as_str().ok_or("大小无效")?.parse()?,
+                files: meta["files"]
+                    .as_u64()
+                    .ok_or(t("计数无效", "Invalid file count"))?,
+                allocated: meta["allocated"]
+                    .as_str()
+                    .ok_or(t("大小无效", "Invalid size"))?
+                    .parse()?,
             })
         }
         Ok(out)
@@ -310,7 +335,7 @@ impl Store {
         let tx = self.db.unchecked_transaction()?;
         let (a, b) = (self.meta(old)?, self.meta(new)?);
         if a["scope"] != b["scope"] || a["complete"] != true || b["complete"] != true {
-            return Err("不可比较：范围、排除、挂载或规则不同，或存在不完整扫描".into());
+            return Err(t("不可比较：范围、排除、挂载或规则不同，或存在不完整扫描", "Not comparable: scope, exclusions, mounts, or rules differ, or a scan was incomplete").into());
         }
         let before = self.entries(old)?;
         let after = self.entries(new)?;
@@ -333,7 +358,7 @@ impl Store {
             .chain(after.keys().filter(|k| !before.contains_key(*k)));
         for p in keys {
             if gaps.contains(p.as_path()) {
-                changes.push(format!("不可比较 {p:?}"));
+                changes.push(trf!("不可比较 {:?}", "Not comparable: {:?}", p));
                 continue;
             }
             let (x, y) = (before.get(p), after.get(p));
@@ -342,21 +367,26 @@ impl Store {
             }
             match (x, y) {
                 (None, Some(y)) => {
-                    changes.push(format!("新增 {p:?}"));
+                    changes.push(trf!("新增 {:?}", "Added: {:?}", p));
                     if y.dir && y.allocated > 0 {
                         growth.push((std::cmp::Reverse(y.allocated), p));
                     }
                 }
-                (Some(_), None) => changes.push(format!("消失 {p:?}")),
-                (Some(x), Some(y)) if x.dir != y.dir => changes.push(format!("类型变化 {p:?}")),
+                (Some(_), None) => changes.push(trf!("消失 {:?}", "Removed: {:?}", p)),
+                (Some(x), Some(y)) if x.dir != y.dir => {
+                    changes.push(trf!("类型变化 {:?}", "Type changed: {:?}", p))
+                }
                 (Some(x), Some(y)) => {
                     let delta = y.allocated - x.allocated;
                     if x.dir && delta > 0 {
                         growth.push((std::cmp::Reverse(delta), p))
                     } else if !x.dir && (delta != 0 || x.logical != y.logical) {
-                        changes.push(format!(
-                            "大小变化 {p:?} 逻辑 {:+} B · 已分配 {delta:+} B",
-                            y.logical - x.logical
+                        changes.push(trf!(
+                            "大小变化 {:?} 逻辑 {:+} B · 已分配 {:+} B",
+                            "Size changed: {:?} logical {:+} B · allocated {:+} B",
+                            p,
+                            y.logical - x.logical,
+                            delta
                         ))
                     }
                 }
@@ -364,14 +394,23 @@ impl Store {
             }
         }
         growth.sort();
-        let mut lines = vec![format!("#{old} → #{new} · 目录增长（已分配，前 20）")];
+        let mut lines = vec![trf!(
+            "#{} → #{} · 目录增长（已分配，前 20）",
+            "#{} → #{} · largest directory growth (allocated, top 20)",
+            old,
+            new
+        )];
         lines.extend(
             growth
                 .iter()
                 .take(20)
                 .map(|(d, p)| format!("+{} B {p:?}", d.0)),
         );
-        lines.push(format!("路径变化与不可比较项：{}", changes.len()));
+        lines.push(trf!(
+            "路径变化与不可比较项：{}",
+            "Path changes and non-comparable items: {}",
+            changes.len()
+        ));
         lines.extend(changes);
         Ok(lines.join("\n"))
     }

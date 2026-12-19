@@ -3,7 +3,7 @@ use crate::{
     duplicates::{Duplicates, equal, same},
     mounts,
 };
-use diskcleaner_core::Snapshot;
+use diskcleaner_core::{Snapshot, i18n::t, trf};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     fs,
@@ -38,35 +38,55 @@ fn check_path(s: &Snapshot, i: usize, protected: &[PathBuf]) -> Result<(), Strin
     let n = &s.nodes()[i];
     let home = std::env::var_os("HOME").map(PathBuf::from);
     if !path.is_absolute() {
-        return Err("路径不是绝对路径，无法安全回收".into());
+        return Err(t(
+            "路径不是绝对路径，无法安全回收",
+            "Path is not absolute and cannot be safely recycled",
+        )
+        .into());
     }
     if let Some((root, uninstall)) = if path.starts_with("/usr") {
         Some((
             "/usr",
-            "请通过软件包管理器卸载对应软件（Debian/Ubuntu 可用 `sudo apt remove <软件包名>`，可先用 `dpkg -S <路径>` 查询软件包）",
+            t(
+                "请通过软件包管理器卸载对应软件（Debian/Ubuntu 可用 `sudo apt remove <软件包名>`，可先用 `dpkg -S <路径>` 查询软件包）",
+                "uninstall the software with your package manager (on Debian/Ubuntu, use `sudo apt remove <package>`; use `dpkg -S <path>` to find the package)",
+            ),
         ))
     } else if path.starts_with("/opt") {
         Some((
             "/opt",
-            "请使用该软件自带的卸载程序或软件包管理器卸载，不要直接删除安装目录",
+            t(
+                "请使用该软件自带的卸载程序或软件包管理器卸载，不要直接删除安装目录",
+                "use the application's uninstaller or package manager instead of deleting its installation directory",
+            ),
         ))
     } else if path.starts_with("/snap") {
         Some((
             "/snap",
-            "请使用 `sudo snap remove <软件名>` 卸载对应 Snap 软件",
+            t(
+                "请使用 `sudo snap remove <软件名>` 卸载对应 Snap 软件",
+                "uninstall the Snap with `sudo snap remove <name>`",
+            ),
         ))
     } else {
         None
     } {
-        return Err(format!(
-            "位于软件安装目录（{root}），由软件包管理器或安装程序管理，不能直接清理。{uninstall}。如果只想清理该软件的用户数据或缓存，请改为扫描用户目录，在 ~/.config、~/.cache 或 ~/.local/share 下找到与软件同名的目录（部分软件也会使用 ~/.<软件名>）后单独加入待清理或手动删除。"
+        return Err(trf!(
+            "位于软件安装目录（{}），由软件包管理器或安装程序管理，不能直接清理。{}。如果只想清理该软件的用户数据或缓存，请改为扫描用户目录，在 ~/.config、~/.cache 或 ~/.local/share 下找到与软件同名的目录（部分软件也会使用 ~/.<软件名>）后单独加入待清理或手动删除。",
+            "Located in a software installation directory ({}), which is managed by a package manager or installer and cannot be cleaned directly. Please {}. If you only want to clean this application's user data or cache, scan your home directory instead and look for a matching directory under ~/.config, ~/.cache, or ~/.local/share (some applications also use ~/.<app-name>), then add it to the cleanup list separately or delete it manually.",
+            root,
+            uninstall
         ));
     }
     if ["/dev", "/proc", "/sys", "/run"]
         .iter()
         .any(|p| path.starts_with(p))
     {
-        return Err("位于虚拟文件系统或运行时目录，不是可回收的磁盘数据".into());
+        return Err(t(
+            "位于虚拟文件系统或运行时目录，不是可回收的磁盘数据",
+            "Located in a virtual filesystem or runtime directory; this is not recyclable disk data",
+        )
+        .into());
     }
     if let Some(root) = [
         "/bin", "/boot", "/etc", "/lib", "/lib32", "/lib64", "/root", "/sbin", "/var",
@@ -75,53 +95,100 @@ fn check_path(s: &Snapshot, i: usize, protected: &[PathBuf]) -> Result<(), Strin
     .find(|p| path.starts_with(p))
     {
         let hint = if *root == "/var" {
-            "系统日志、缓存等请使用对应的系统工具处理，软件请通过软件包管理器卸载"
+            t(
+                "系统日志、缓存等请使用对应的系统工具处理，软件请通过软件包管理器卸载",
+                "manage system logs and caches with their dedicated system tools, and uninstall software with the package manager",
+            )
         } else {
-            "请通过系统工具或软件包管理器管理"
+            t(
+                "请通过系统工具或软件包管理器管理",
+                "manage it through system tools or the package manager",
+            )
         };
-        return Err(format!(
-            "位于受保护的系统目录（{root}），不能直接清理；{hint}。如果只想清理软件的用户数据或缓存，请改为扫描用户目录，在 ~/.config、~/.cache 或 ~/.local/share 下找到与软件同名的目录后单独加入待清理或手动删除。"
+        return Err(trf!(
+            "位于受保护的系统目录（{}），不能直接清理；{}。如果只想清理软件的用户数据或缓存，请改为扫描用户目录，在 ~/.config、~/.cache 或 ~/.local/share 下找到与软件同名的目录后单独加入待清理或手动删除。",
+            "Located in a protected system directory ({}), which cannot be cleaned directly; please {}. If you only want to clean an application's user data or cache, scan your home directory instead and find the matching directory under ~/.config, ~/.cache, or ~/.local/share, then add it to the cleanup list separately or delete it manually.",
+            root,
+            hint
         ));
     }
     if ["/", "/home", "/tmp", "/mnt", "/media"]
         .iter()
         .any(|p| path == Path::new(p))
     {
-        return Err("系统根目录、挂载点或公共目录不能整体回收，请选择其下的具体目录或文件".into());
+        return Err(t(
+            "系统根目录、挂载点或公共目录不能整体回收，请选择其下的具体目录或文件",
+            "The filesystem root, mount point, or shared directory cannot be recycled as a whole; choose a specific directory or file inside it",
+        )
+        .into());
     }
     if let Some(h) = &home {
         if h.starts_with(&path) {
-            return Err("不能回收当前用户主目录本身或其上级目录".into());
+            return Err(t(
+                "不能回收当前用户主目录本身或其上级目录",
+                "Cannot recycle the current user's home directory or one of its parents",
+            )
+            .into());
         }
         for x in [".ssh", ".gnupg", ".local/share/Trash"] {
             let sensitive = h.join(x);
             if path.starts_with(&sensitive) {
-                return Err(format!("位于受保护的用户敏感目录（~/{x}）内，不能清理"));
+                return Err(trf!(
+                    "位于受保护的用户敏感目录（~/{}）内，不能清理",
+                    "Located inside a protected user-sensitive directory (~/{}); it cannot be cleaned",
+                    x
+                ));
             }
             if sensitive.starts_with(&path) {
-                return Err(format!(
-                    "包含受保护的用户敏感目录（~/{x}），不能整体回收；请进入目录选择其他子项"
+                return Err(trf!(
+                    "包含受保护的用户敏感目录（~/{}），不能整体回收；请进入目录选择其他子项",
+                    "Contains the protected user-sensitive directory (~/{}), so it cannot be recycled as a whole; enter it and select other items",
+                    x
                 ));
             }
         }
     }
     if let Some(p) = protected.iter().find(|p| path.starts_with(p)) {
-        return Err(format!("位于本次会话已保护的路径 {p:?} 内，请先解除保护"));
+        return Err(trf!(
+            "位于本次会话已保护的路径 {:?} 内，请先解除保护",
+            "Located inside the path {:?} protected in this session; unprotect it first",
+            p
+        ));
     }
     if let Some(p) = protected.iter().find(|p| p.starts_with(&path)) {
-        return Err(format!("包含本次会话已保护的路径 {p:?}，不能整体回收"));
+        return Err(trf!(
+            "包含本次会话已保护的路径 {:?}，不能整体回收",
+            "Contains the path {:?} protected in this session and cannot be recycled as a whole",
+            p
+        ));
     }
     if n.parent.is_none() {
-        return Err("不能回收扫描根目录本身，请选择其下的具体子项".into());
+        return Err(t(
+            "不能回收扫描根目录本身，请选择其下的具体子项",
+            "Cannot recycle the scan root itself; choose a specific item inside it",
+        )
+        .into());
     }
     if n.mount == 0 {
-        return Err("无法确定该路径所属的挂载点，请重新扫描".into());
+        return Err(t(
+            "无法确定该路径所属的挂载点，请重新扫描",
+            "Could not determine the mount point for this path; please scan again",
+        )
+        .into());
     }
     if n.incomplete {
-        return Err("目录扫描不完整（部分子项不可读或无法枚举），请修复权限后重新扫描".into());
+        return Err(t(
+            "目录扫描不完整（部分子项不可读或无法枚举），请修复权限后重新扫描",
+            "The directory scan is incomplete (some entries are unreadable or could not be enumerated); fix permissions and scan again",
+        )
+        .into());
     }
     if n.omitted {
-        return Err("目录含扫描时跳过的子项（符号链接、特殊文件、嵌套挂载或排除项），请进入目录选择具体文件".into());
+        return Err(t(
+            "目录含扫描时跳过的子项（符号链接、特殊文件、嵌套挂载或排除项），请进入目录选择具体文件",
+            "The directory contains items skipped during scanning (symlinks, special files, nested mounts, or excluded paths); enter the directory and select specific files",
+        )
+        .into());
     }
     Ok(())
 }
@@ -134,7 +201,11 @@ fn verify(s: &Snapshot, i: usize) -> Result<(), String> {
         || m.is_symlink()
         || fs::canonicalize(&p).ok().as_ref() != Some(&p)
     {
-        return Err("对象已变化、非本人所有或路径不可信".into());
+        return Err(t(
+            "对象已变化、非本人所有或路径不可信",
+            "The target changed, is not owned by you, or its path is untrusted",
+        )
+        .into());
     }
     let mut parent = n.parent;
     while let Some(j) = parent {
@@ -143,7 +214,11 @@ fn verify(s: &Snapshot, i: usize) -> Result<(), String> {
             || (d.dev(), d.ino()) != s.nodes()[j].identity
             || d.mode() & 0o022 != 0 && d.mode() & 0o1000 == 0
         {
-            return Err("父目录已变化或可被其他用户写入".into());
+            return Err(t(
+                "父目录已变化或可被其他用户写入",
+                "The parent directory changed or is writable by other users",
+            )
+            .into());
         }
         parent = s.nodes()[j].parent;
     }
@@ -158,7 +233,11 @@ impl CleanupPlan {
         protected: Vec<PathBuf>,
     ) -> Result<Self, String> {
         if selected.is_empty() || selected.last().is_some_and(|&i| i >= snap.nodes().len()) {
-            return Err("清单为空或已失效".into());
+            return Err(t(
+                "清单为空或已失效",
+                "The cleanup list is empty or no longer valid",
+            )
+            .into());
         }
         let protected_ids: HashSet<_> = protected
             .iter()
@@ -178,12 +257,16 @@ impl CleanupPlan {
                 .or_else(|| selected.contains(&i).then_some(i));
             if let Some(root) = owner {
                 if protected_ids.contains(&n.identity) {
-                    return Err("受保护路径的别名".into());
+                    return Err(t("受保护路径的别名", "Alias of a protected path").into());
                 }
                 check_path(&snap, i, &protected)
                     .map_err(|why| format!("{:?}: {why}", snap.path(i)))?;
                 if n.mount != snap.nodes()[root].mount {
-                    return Err("目录包含其他挂载点".into());
+                    return Err(t(
+                        "目录包含其他挂载点",
+                        "The directory contains another mount point",
+                    )
+                    .into());
                 }
                 if i == root {
                     items.push(i)
@@ -200,7 +283,11 @@ impl CleanupPlan {
             .collect();
         for group in &groups.groups {
             if group.iter().any(|&i| i >= owners.len()) {
-                return Err("查重结果不属于此快照".into());
+                return Err(t(
+                    "查重结果不属于此快照",
+                    "The duplicate-check result does not belong to this snapshot",
+                )
+                .into());
             }
             let retained: Arc<[usize]> = group
                 .iter()
@@ -210,7 +297,11 @@ impl CleanupPlan {
             for &i in group {
                 if selected_identities.contains(&snap.nodes()[i].identity) {
                     if retained.is_empty() {
-                        return Err(format!("必须保留至少一个独立副本：{:?}", snap.path(i)));
+                        return Err(trf!(
+                            "必须保留至少一个独立副本：{:?}",
+                            "At least one independent copy must be kept: {:?}",
+                            snap.path(i)
+                        ));
                     }
                     keep.insert(snap.nodes()[i].identity, retained.clone());
                 }
@@ -246,7 +337,7 @@ impl CleanupPlan {
             .iter()
             .filter(|m| path.starts_with(&m.path))
             .max_by_key(|m| m.path.as_os_str().len())
-            .ok_or("挂载点消失")?;
+            .ok_or(t("挂载点消失", "Mount point disappeared"))?;
         if mount.id != self.snap.nodes()[root].mount
             || mount.virtual_fs()
             || (mount.path != Path::new("/")
@@ -258,12 +349,16 @@ impl CleanupPlan {
                     })))
             || table.iter().any(|m| m.path.starts_with(&path))
         {
-            return Err("挂载点变化或受保护".into());
+            return Err(t(
+                "挂载点变化或受保护",
+                "The mount point changed or is protected",
+            )
+            .into());
         }
         let mut counts = HashMap::<usize, usize>::new();
         for &i in &self.members[&root] {
             if c.load(Ordering::Relaxed) {
-                return Err("已取消".into());
+                return Err(t("已取消", "Cancelled").into());
             }
             let n = &self.snap.nodes()[i];
             check_path(&self.snap, i, &self.protected)?;
@@ -277,7 +372,11 @@ impl CleanupPlan {
                         && equal(&self.snap, i, other, c).unwrap_or(false)
                 })
             {
-                return Err("未找到内容一致的保留副本".into());
+                return Err(t(
+                    "未找到内容一致的保留副本",
+                    "No retained copy with identical content was found",
+                )
+                .into());
             }
         }
         for &i in &self.members[&root] {
@@ -286,7 +385,11 @@ impl CleanupPlan {
                     .and_then(|mut it| it.try_fold(0usize, |n, e| e.map(|_| n + 1)))
                     .map_err(|e| e.to_string())?;
                 if count != counts.get(&i).copied().unwrap_or(0) {
-                    return Err("目录内容变化，请重新预览".into());
+                    return Err(t(
+                        "目录内容变化，请重新预览",
+                        "Directory contents changed; please preview again",
+                    )
+                    .into());
                 }
             }
         }

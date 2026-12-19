@@ -35,6 +35,8 @@ impl Failure {
     }
 }
 
+pub mod i18n;
+
 mod scan;
 pub use scan::*;
 

@@ -1,18 +1,25 @@
 use super::*;
+use diskcleaner_core::{i18n::t, trf};
 use diskcleaner_linux::special::{self, Candidate, Inventory, Prepared, Rule};
 
 impl Ui {
     pub(super) fn inspect_special(&mut self) {
         if !self.basket.selected.is_empty() {
             self.message(
-                "已有待清理项目",
-                "请先处理或清空当前清单，避免刷新时丢失选择。",
+                t("已有待清理项目", "Cleanup list is not empty"),
+                t(
+                    "请先处理或清空当前清单，避免刷新时丢失选择。",
+                    "Process or clear the current cleanup list first so the selection is not lost when refreshing.",
+                ),
             );
             return;
         }
         self.invalidate();
         self.cancel.set_visible(true);
-        self.status.set_text("正在检查本地缓存与系统工具…");
+        self.status.set_text(t(
+            "正在检查本地缓存与系统工具…",
+            "Checking local caches and system tools…",
+        ));
         let project = self.view.as_ref().map(|v| v.snap.path(v.q.scope));
         let (tx, ver, stop, protected) = (
             self.tx.clone(),
@@ -29,7 +36,7 @@ impl Ui {
         let dialog = gtk::Dialog::builder()
             .transient_for(&self.win)
             .modal(true)
-            .title("Linux 专项清理")
+            .title(t("Linux 专项清理", "Linux cleanup"))
             .default_width(780)
             .default_height(560)
             .build();
@@ -37,8 +44,9 @@ impl Ui {
         for edge in ["margin-top", "margin-bottom", "margin-start", "margin-end"] {
             rows.set_property(edge, 14)
         }
-        let title = label(&format!(
+        let title = label(&trf!(
             "{} 个候选 · 每次仅处理一个目标",
+            "{} candidates · process one target at a time",
             inventory.candidates.len()
         ));
         title.add_css_class("title-2");
@@ -56,14 +64,17 @@ impl Ui {
                 let tx = self.tx.clone();
                 let parent = dialog.downgrade();
                 let revision = self.basket.revision;
-                let b = button("预览", move || {
+                let b = button(t("预览", "Preview"), move || {
                     let Some(owner) = parent.upgrade() else {
                         return;
                     };
                     let warning = if item.rule() == Rule::Volume {
-                        "此卷可能含有唯一数据，确认移除这个卷？"
+                        t(
+                            "此卷可能含有唯一数据，确认移除这个卷？",
+                            "This volume may contain unique data. Remove this volume?",
+                        )
                     } else {
-                        "确认处理以下目标？"
+                        t("确认处理以下目标？", "Process the following target?")
                     };
                     let confirm = gtk::Dialog::builder()
                         .transient_for(&owner)
@@ -76,8 +87,9 @@ impl Ui {
                         .editable(false)
                         .wrap_mode(gtk::WrapMode::Char)
                         .build();
-                    let mut text = format!(
+                    let mut text = trf!(
                         "{}\n\n执行前将重新核对目标。回收不等于立即释放空间；不可恢复的操作无法撤销。\n",
+                        "{}\n\nThe target will be revalidated before execution. Recycling does not immediately free space; irreversible operations cannot be undone.\n",
                         item.describe()
                     );
                     for path in item.paths() {
@@ -86,9 +98,9 @@ impl Ui {
                     }
                     preview.buffer().set_text(&text);
                     confirm.content_area().append(&scroll(&preview));
-                    confirm.add_button("取消", gtk::ResponseType::Cancel);
+                    confirm.add_button(t("取消", "Cancel"), gtk::ResponseType::Cancel);
                     confirm
-                        .add_button("确认处理", gtk::ResponseType::Accept)
+                        .add_button(t("确认处理", "Confirm"), gtk::ResponseType::Accept)
                         .add_css_class("destructive-action");
                     confirm.set_default_response(gtk::ResponseType::Cancel);
                     let tx = tx.clone();
@@ -117,7 +129,7 @@ impl Ui {
             rows.append(&detail);
         }
         dialog.content_area().append(&scroll(&rows));
-        dialog.add_button("关闭", gtk::ResponseType::Close);
+        dialog.add_button(t("关闭", "Close"), gtk::ResponseType::Close);
         dialog.connect_response(|d, _| d.close());
         dialog.present();
     }
@@ -125,8 +137,10 @@ impl Ui {
         self.invalidate();
         self.basket.busy = true;
         self.cancel.set_visible(true);
-        self.status
-            .set_text("正在核对专项清单，已启动的系统操作不可撤回");
+        self.status.set_text(t(
+            "正在核对专项清单，已启动的系统操作不可撤回",
+            "Validating the cleanup plan; started system operations cannot be undone",
+        ));
         let (tx, stop, protected) = (
             self.tx.clone(),
             self.stop.clone(),
@@ -140,7 +154,7 @@ impl Ui {
                     return;
                 }
                 Ok(Prepared::External(msg)) => msg,
-                Err(e) => format!("未完成：{e}"),
+                Err(e) => trf!("未完成：{}", "Incomplete: {}", e),
             };
             emit(&tx, Event::Completed(text, vec![], None))
         });

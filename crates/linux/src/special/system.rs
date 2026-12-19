@@ -1,5 +1,6 @@
 //! Only fixed, root-controlled directories and known generated file names.
 use super::*;
+use diskcleaner_core::{i18n::t, trf};
 use rustix::fs::{FlockOperation, OFlags, fcntl_lock};
 use std::{
     fs,
@@ -14,11 +15,11 @@ fn directory(rule: Rule) -> Result<PathBuf, String> {
             let id = fs::read_to_string("/etc/machine-id").map_err(|e| e.to_string())?;
             let id = id.trim();
             if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Err("无效机器标识".into());
+                return Err(t("无效机器标识", "Invalid machine ID").into());
             }
             Ok(Path::new("/var/log/journal").join(id))
         }
-        _ => Err("不支持的系统规则".into()),
+        _ => Err(t("不支持的系统规则", "Unsupported system rule").into()),
     }
 }
 fn eligible(rule: Rule, name: &str, mtime: i64, time: i64) -> bool {
@@ -51,7 +52,11 @@ fn eligible(rule: Rule, name: &str, mtime: i64, time: i64) -> bool {
 fn trusted(p: &Path) -> Result<fs::Metadata, String> {
     let m = fs::symlink_metadata(p).map_err(|e| e.to_string())?;
     if m.uid() != 0 || m.mode() & 0o022 != 0 || m.is_symlink() {
-        return Err(format!("不可信系统路径 {p:?}"));
+        return Err(trf!(
+            "不可信系统路径 {:?}",
+            "Untrusted system path: {:?}",
+            p
+        ));
     }
     Ok(m)
 }
@@ -92,7 +97,7 @@ fn inventory(
     let mut h = blake3::Hasher::new();
     for p in &paths {
         if protected.iter().any(|x| p.starts_with(x)) {
-            return Err("范围包含用户保护项".into());
+            return Err(t("范围包含用户保护项", "Scope contains a user-protected item").into());
         }
         let m = trusted(p)?;
         bytes += u128::from(m.blocks()) * 512;
@@ -111,7 +116,7 @@ fn inventory(
         Some(Candidate {
             paths: paths.clone().into(),
             rule,
-            target: format!("{base:?} · {} 项", paths.len()),
+            target: trf!("{:?} · {} 项", "{:?} · {} items", base, paths.len()),
             bytes: Some(bytes),
             version: h.finalize().to_hex().to_string(),
             action: Action::Admin,
@@ -130,18 +135,18 @@ pub(super) fn inspect(
 /// Privileged entry point: accept only a stable rule code and a fingerprint, never a path or executable.
 pub fn helper(args: &[String]) -> Result<String, String> {
     let [code, token] = args else {
-        return Err("参数错误".into());
+        return Err(t("参数错误", "Invalid arguments").into());
     };
     if !rustix::process::geteuid().is_root()
         || token.len() != 64
         || !token.bytes().all(|b| b.is_ascii_hexdigit())
     {
-        return Err("拒绝执行".into());
+        return Err(t("拒绝执行", "Execution denied").into());
     }
     let rule = [Apt, Journal, Font, Snap]
         .into_iter()
         .find(|r| r.info().0 == code)
-        .ok_or("规则不在白名单")?;
+        .ok_or(t("规则不在白名单", "Rule is not in the allowlist"))?;
     if rule == Snap {
         return commands::remove_snap(token);
     }
@@ -152,20 +157,29 @@ pub fn helper(args: &[String]) -> Result<String, String> {
             .custom_flags(OFlags::NOFOLLOW.bits() as i32)
             .open(path)
             .map_err(|e| e.to_string())?;
-        fcntl_lock(&file, FlockOperation::NonBlockingLockExclusive).map_err(|_| "APT 已锁定")?;
+        fcntl_lock(&file, FlockOperation::NonBlockingLockExclusive)
+            .map_err(|_| t("APT 已锁定", "APT is locked"))?;
         Some(file)
     } else {
         None
     };
     let (candidate, paths) = inventory(rule, now(), &[])?;
     if candidate.is_none_or(|c| c.version != *token) {
-        return Err("清单变化，拒绝执行".into());
+        return Err(t("清单变化，拒绝执行", "The list changed; execution denied").into());
     }
     for (i, path) in paths.iter().enumerate() {
-        fs::remove_file(path).map_err(|e| format!("已处理 {i} 项，停止：{e}"))?;
+        fs::remove_file(path).map_err(|e| {
+            trf!(
+                "已处理 {} 项，停止：{}",
+                "Processed {} items, then stopped: {}",
+                i,
+                e
+            )
+        })?;
     }
-    Ok(format!(
+    Ok(trf!(
         "已移除 {} 个已核验的系统缓存或归档文件",
+        "Removed {} verified system cache or archive files",
         paths.len()
     ))
 }

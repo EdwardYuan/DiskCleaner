@@ -2,9 +2,14 @@ mod chart;
 mod clean;
 mod history;
 mod model;
+mod settings;
 mod special;
 mod trash;
-use diskcleaner_core::{ScanRequest, Snapshot, Status};
+use diskcleaner_core::{
+    ScanRequest, Snapshot, Status,
+    i18n::{self, Lang, t},
+    trf,
+};
 use diskcleaner_linux::{Scanner, mounts};
 use gtk4::{
     self as gtk,
@@ -13,6 +18,7 @@ use gtk4::{
     prelude::*,
 };
 use model::{Query, View, bytes};
+use settings::{Preferences, Theme};
 use std::{
     cell::RefCell,
     path::PathBuf,
@@ -27,6 +33,106 @@ use std::{
 };
 
 const PAGE: usize = 50;
+const KINDS: [&str; 6] = ["视频", "音频", "图片", "文档", "压缩包", "未知"];
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RowAction {
+    Open,
+    OpenParent,
+    CopyPath,
+    Properties,
+    Protect,
+    AddCleanup,
+}
+impl RowAction {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Open => t("打开", "Open"),
+            Self::OpenParent => t("打开所在目录", "Open containing folder"),
+            Self::CopyPath => t("复制路径", "Copy path"),
+            Self::Properties => t("属性", "Properties"),
+            Self::Protect => t("保护此路径", "Protect this path"),
+            Self::AddCleanup => t("加入待清理", "Add to cleanup"),
+        }
+    }
+}
+#[derive(Clone, Default)]
+enum Note {
+    #[default]
+    Empty,
+    Scan {
+        partial: bool,
+        errors: usize,
+        skipped: u64,
+    },
+    Duplicates {
+        groups: usize,
+        unreadable: usize,
+    },
+}
+impl Note {
+    fn text(&self) -> String {
+        match self {
+            Self::Empty => String::new(),
+            Self::Scan {
+                partial,
+                errors,
+                skipped,
+            } => trf!(
+                "{} · {} 个错误 · 跳过 {} 项",
+                "{} · {} errors · {} skipped",
+                if *partial {
+                    t("部分完成", "Partially complete")
+                } else {
+                    t("扫描完成", "Scan complete")
+                },
+                errors,
+                skipped
+            ),
+            Self::Duplicates { groups, unreadable } => trf!(
+                "{} 组重复文件 · {} 项无法核实",
+                "{} duplicate groups · {} unverifiable items",
+                groups,
+                unreadable
+            ),
+        }
+    }
+}
+#[derive(Clone)]
+struct VolumeEntry {
+    path: PathBuf,
+    filesystem: String,
+    capacity: Option<(u128, u128)>,
+}
+impl VolumeEntry {
+    fn title(&self) -> String {
+        let capacity = self
+            .capacity
+            .map(|(available, total)| {
+                trf!(
+                    "{} 可用 / {}",
+                    "{} available / {}",
+                    bytes(available),
+                    bytes(total)
+                )
+            })
+            .unwrap_or_else(|| t("容量未知", "Capacity unknown").into());
+        format!(
+            "{}  ·  {}\n{}",
+            self.path.display(),
+            self.filesystem,
+            capacity
+        )
+    }
+}
+#[derive(Clone, Default)]
+enum SummaryState {
+    #[default]
+    Initial,
+    Path(PathBuf),
+    Cancelled,
+    Failed,
+    FilterError,
+}
 enum Event {
     SaveSnapshot,
     History,
@@ -46,10 +152,10 @@ enum Event {
     Execute(u64, Box<diskcleaner_linux::cleanup::CleanupPlan>),
     Restore(usize),
     Completed(String, Vec<trash::Receipt>, Option<usize>),
-    Volume(PathBuf, String),
+    Volume(VolumeEntry),
     Scan(PathBuf),
     Progress(u64, usize),
-    Done(u64, Result<Arc<Snapshot>, String>, String),
+    Done(u64, Result<Arc<Snapshot>, String>, bool, usize, u64),
     Ready(u64, Box<View>),
     Enter(usize),
     Select(usize),
@@ -57,23 +163,43 @@ enum Event {
     Filter,
     Mode,
     Cancel,
-    Action(u64, &'static str, usize),
+    Action(u64, RowAction, usize),
 }
 struct Ui {
     expr: gtk::Entry,
     special: gtk::ComboBoxText,
     basket: clean::Basket,
     volume: Rc<RefCell<Option<PathBuf>>>,
+    volumes: Vec<VolumeEntry>,
     win: gtk::ApplicationWindow,
+    add: gtk::Button,
+    volume_hint: gtk::Label,
+    scan_volume: gtk::Button,
+    special_button: gtk::Button,
+    save_button: gtk::Button,
+    history_button: gtk::Button,
+    schedule_button: gtk::Button,
+    lang_label: gtk::Label,
+    lang_combo: gtk::ComboBoxText,
+    theme_label: gtk::Label,
+    theme_combo: gtk::ComboBoxText,
+    prefs: Preferences,
+    system_dark: bool,
     side: gtk::Box,
     status: gtk::Label,
     summary: gtk::Label,
+    summary_state: SummaryState,
     cancel: gtk::Button,
     crumbs: gtk::Box,
     kind: gtk::ComboBoxText,
     ext: gtk::ComboBoxText,
     metric: gtk::ComboBoxText,
     mode: gtk::ComboBoxText,
+    apply: gtk::Button,
+    add_matches: gtk::Button,
+    find: gtk::Button,
+    basket_button: gtk::Button,
+    restore_button: gtk::Button,
     canvas: gtk::DrawingArea,
     rows: gtk::ListBox,
     pages: gtk::Box,
@@ -88,9 +214,59 @@ struct Ui {
     tiles: Vec<chart::Tile>,
     selected: Option<usize>,
     page: usize,
-    note: String,
+    note: Note,
     scope: usize,
     extensions: Vec<std::ffi::OsString>,
+    updating: bool,
+}
+fn kind_labels() -> Vec<&'static str> {
+    vec![
+        t("全部类别", "All categories"),
+        t("视频", "Video"),
+        t("音频", "Audio"),
+        t("图片", "Image"),
+        t("文档", "Document"),
+        t("压缩包", "Archive"),
+        t("未知", "Unknown"),
+    ]
+}
+fn metric_labels() -> Vec<&'static str> {
+    vec![
+        t("已分配空间", "Allocated space"),
+        t("逻辑大小", "Logical size"),
+    ]
+}
+fn mode_labels() -> Vec<&'static str> {
+    vec![
+        t("层级矩形图", "Cushion treemap"),
+        t("矩形树图", "Treemap"),
+        t("旭日图", "Sunburst"),
+        t("仅列表", "List only"),
+    ]
+}
+fn special_labels() -> Vec<&'static str> {
+    vec![
+        t("所有项目", "All items"),
+        t("重复文件", "Duplicates"),
+        t("空目录", "Empty directories"),
+    ]
+}
+fn theme_labels() -> Vec<&'static str> {
+    vec![
+        t("跟随系统", "Follow system"),
+        t("浅色", "Light"),
+        t("深色", "Dark"),
+    ]
+}
+fn set_combo(c: &gtk::ComboBoxText, names: &[&str]) {
+    let active = c.active();
+    c.remove_all();
+    for n in names {
+        c.append_text(n);
+    }
+    if let Some(index) = active {
+        c.set_active(Some(index));
+    }
 }
 fn label(s: &str) -> gtk::Label {
     let l = gtk::Label::new(Some(s));
@@ -128,6 +304,10 @@ fn emit(tx: &Sender<Event>, e: Event) {
 }
 impl Ui {
     fn new(app: &gtk::Application, tx: Sender<Event>) -> Self {
+        let prefs = settings::load();
+        let system_dark = settings::system_prefers_dark();
+        i18n::set_language(prefs.language);
+        settings::apply_theme(prefs.theme, system_dark);
         let win = gtk::ApplicationWindow::builder()
             .application(app)
             .title("DiskCleaner")
@@ -153,17 +333,17 @@ impl Ui {
         let sender = tx.clone();
         let weak = win.downgrade();
         let pending = Rc::new(RefCell::new(None::<gtk::FileChooserNative>));
-        let add = button("＋  添加目录", move || {
+        let add_button = button(t("＋  添加目录", "＋  Add folder"), move || {
             if pending.borrow().is_some() {
                 return;
             }
             let Some(win) = weak.upgrade() else { return };
             let dialog = gtk::FileChooserNative::new(
-                Some("选择扫描目录"),
+                Some(t("选择扫描目录", "Choose folder to scan")),
                 Some(&win),
                 gtk::FileChooserAction::SelectFolder,
-                Some("扫描"),
-                Some("取消"),
+                Some(t("扫描", "Scan")),
+                Some(t("取消", "Cancel")),
             );
             let sender = sender.clone();
             let holder = Rc::downgrade(&pending);
@@ -181,56 +361,82 @@ impl Ui {
             dialog.show();
             pending.replace(Some(dialog));
         });
-        add.add_css_class("suggested-action");
-        left.append(&add);
-        left.append(&label("挂载卷 · 选择后扫描"));
+        add_button.add_css_class("suggested-action");
+        left.append(&add_button);
+        let volume_hint = label(t("挂载卷 · 选择后扫描", "Volumes · select then scan"));
+        left.append(&volume_hint);
         let side = gtk::Box::new(Vertical, 6);
         left.append(&scroll(&side));
         let sender = tx.clone();
         let volume = Rc::new(RefCell::new(None));
         let chosen = volume.clone();
-        let scan = button("扫描所选卷", move || {
+        let scan_volume = button(t("扫描所选卷", "Scan selected volume"), move || {
             if let Some(p) = chosen.borrow().clone() {
                 emit(&sender, Event::Scan(p))
             }
         });
-        left.append(&scan);
+        left.append(&scan_volume);
         let sender = tx.clone();
-        left.append(&button("Linux 专项清理", move || {
+        let special_button = button(t("Linux 专项清理", "Linux cleanup"), move || {
             emit(&sender, Event::InspectSpecial)
-        }));
+        });
+        left.append(&special_button);
         let sender = tx.clone();
-        left.append(&button("保存当前快照", move || {
+        let save_button = button(t("保存当前快照", "Save snapshot"), move || {
             emit(&sender, Event::SaveSnapshot)
-        }));
+        });
+        left.append(&save_button);
         let sender = tx.clone();
-        left.append(&button("历史与报告", move || {
+        let history_button = button(t("历史与报告", "History & reports"), move || {
             emit(&sender, Event::History)
-        }));
+        });
+        left.append(&history_button);
         let sender = tx.clone();
-        left.append(&button("定时任务", move || {
+        let schedule_button = button(t("定时任务", "Schedule"), move || {
             emit(&sender, Event::Schedule)
+        });
+        left.append(&schedule_button);
+        left.append(&gtk::Separator::new(Horizontal));
+        let lang_label = label(t("语言", "Language"));
+        let lang_combo = combo(&["中文", "English"]);
+        lang_combo.set_active(Some(match prefs.language {
+            Lang::Zh => 0,
+            Lang::En => 1,
         }));
+        let theme_label = label(t("主题", "Theme"));
+        let theme_combo = combo(&theme_labels());
+        theme_combo.set_active(Some(match prefs.theme {
+            Theme::System => 0,
+            Theme::Light => 1,
+            Theme::Dark => 2,
+        }));
+        for (name, control) in [(&lang_label, &lang_combo), (&theme_label, &theme_combo)] {
+            let row = gtk::Box::new(Horizontal, 6);
+            name.set_hexpand(true);
+            row.append(name);
+            row.append(control);
+            left.append(&row);
+        }
         outer.append(&gtk::Separator::new(Vertical));
         let main = gtk::Box::new(Vertical, 10);
         main.set_hexpand(true);
         outer.append(&main);
         let top = gtk::Box::new(Horizontal, 8);
         main.append(&top);
-        let summary = label("选择一个目录或挂载卷");
+        let summary = label(t("选择一个目录或挂载卷", "Select a folder or volume"));
         summary.set_hexpand(true);
         summary.add_css_class("title-2");
         top.append(&summary);
         let sender = tx.clone();
-        let cancel = button("取消", move || emit(&sender, Event::Cancel));
+        let cancel = button(t("取消", "Cancel"), move || emit(&sender, Event::Cancel));
         cancel.set_visible(false);
         top.append(&cancel);
         let filters = gtk::Box::new(Horizontal, 8);
         main.append(&filters);
-        let kind = combo(&["全部类别", "视频", "音频", "图片", "文档", "压缩包", "未知"]);
-        let ext = combo(&["全部扩展名"]);
-        let metric = combo(&["已分配空间", "逻辑大小"]);
-        let mode = combo(&["层级矩形图", "矩形树图", "旭日图", "仅列表"]);
+        let kind = combo(&kind_labels());
+        let ext = combo(&[t("全部扩展名", "All extensions")]);
+        let metric = combo(&metric_labels());
+        let mode = combo(&mode_labels());
         for c in [&kind, &ext, &metric, &mode] {
             filters.append(c)
         }
@@ -238,28 +444,43 @@ impl Ui {
         main.append(&tools);
         let expr = gtk::Entry::builder()
             .hexpand(true)
-            .placeholder_text("高级筛选：glob=*.mp4;size=1024..")
+            .placeholder_text(t(
+                "高级筛选：glob=*.mp4;size=1024..",
+                "Filter: glob=*.mp4;size=1024..",
+            ))
             .build();
-        expr.set_tooltip_text(Some("name=包含文字；glob=通配符；re=正则；size=字节下限..上限；mtime、atime=Unix 秒区间。用英文分号组合，回车应用。"));
+        expr.set_tooltip_text(Some(t(
+            "name=包含文字；glob=通配符；re=正则；size=字节下限..上限；mtime、atime=Unix 秒区间。用英文分号组合，回车应用。",
+            "name=substring; glob=wildcard; re=regex; size=byte min..max; mtime, atime=Unix-second range. Combine with semicolons and press Enter.",
+        )));
         let sender = tx.clone();
         expr.connect_activate(move |_| emit(&sender, Event::Filter));
         tools.append(&expr);
         let sender = tx.clone();
-        tools.append(&button("应用", move || emit(&sender, Event::Filter)));
-        let special = combo(&["所有项目", "重复文件", "空目录"]);
+        let apply = button(t("应用", "Apply"), move || emit(&sender, Event::Filter));
+        tools.append(&apply);
+        let special = combo(&special_labels());
         tools.append(&special);
         let sender = tx.clone();
-        tools.append(&button("加入匹配项", move || {
+        let add_matches = button(t("加入匹配项", "Add matches"), move || {
             emit(&sender, Event::AddMatches)
-        }));
+        });
+        tools.append(&add_matches);
         let sender = tx.clone();
-        tools.append(&button("查重", move || emit(&sender, Event::Find)));
+        let find = button(t("查重", "Find duplicates"), move || {
+            emit(&sender, Event::Find)
+        });
+        tools.append(&find);
         let sender = tx.clone();
-        tools.append(&button("待清理", move || {
+        let basket_button = button(t("待清理", "Cleanup list"), move || {
             emit(&sender, Event::Show(false))
-        }));
+        });
+        tools.append(&basket_button);
         let sender = tx.clone();
-        tools.append(&button("恢复", move || emit(&sender, Event::Show(true))));
+        let restore_button = button(t("恢复", "Restore"), move || {
+            emit(&sender, Event::Show(true))
+        });
+        tools.append(&restore_button);
         let crumbs = gtk::Box::new(Horizontal, 3);
         let trail = gtk::ScrolledWindow::builder()
             .child(&crumbs)
@@ -282,9 +503,12 @@ impl Ui {
         list.append(&scroll(&rows));
         let pages = gtk::Box::new(Horizontal, 6);
         list.append(&pages);
-        let detail = label("单击图表进入目录 · 双击列表展开 · 右键查看更多操作");
+        let detail = label(t(
+            "单击图表进入目录 · 双击列表展开 · 右键查看更多操作",
+            "Click chart to enter · double-click list to open · right-click for actions",
+        ));
         main.append(&detail);
-        let status = label("尚未扫描");
+        let status = label(t("尚未扫描", "Not scanned yet"));
         status.add_css_class("dim-label");
         main.append(&status);
         body.set_visible(false);
@@ -302,16 +526,36 @@ impl Ui {
             special,
             basket: Default::default(),
             volume,
+            volumes: vec![],
             win,
+            add: add_button,
+            volume_hint,
+            scan_volume,
+            special_button,
+            save_button,
+            history_button,
+            schedule_button,
+            lang_label,
+            lang_combo,
+            theme_label,
+            theme_combo,
+            prefs,
+            system_dark,
             side,
             status,
             summary,
+            summary_state: SummaryState::Initial,
             cancel,
             crumbs,
             kind,
             ext,
             metric,
             mode,
+            apply,
+            add_matches,
+            find,
+            basket_button,
+            restore_button,
             canvas,
             rows,
             pages,
@@ -326,15 +570,169 @@ impl Ui {
             tiles: vec![],
             selected: None,
             page: 0,
-            note: String::new(),
+            note: Note::Empty,
             scope: 0,
             extensions: vec![],
+            updating: false,
         }
     }
     fn invalidate(&mut self) {
         self.stop.store(true, Ordering::Release);
         self.stop = Arc::default();
         self.version += 1;
+    }
+    fn append_volume(&self, entry: VolumeEntry) {
+        let b = gtk::ToggleButton::new();
+        if let Some(first) = self.side.first_child() {
+            b.set_group(first.downcast_ref::<gtk::ToggleButton>())
+        }
+        let title = entry.title();
+        let text = label(&title);
+        text.set_max_width_chars(20);
+        b.set_child(Some(&text));
+        b.set_tooltip_text(Some(&title));
+        let chosen = self.volume.clone();
+        let path = entry.path.clone();
+        b.connect_toggled(move |b| {
+            if b.is_active() {
+                chosen.replace(Some(path.clone()));
+            }
+        });
+        self.side.append(&b);
+        let selected = self.volume.borrow().clone();
+        if selected.as_ref() == Some(&entry.path) {
+            b.set_active(true);
+        } else if selected.is_none() && self.side.first_child().as_ref() == Some(b.upcast_ref()) {
+            self.volume.replace(Some(entry.path.clone()));
+            b.set_active(true);
+        }
+    }
+    fn retranslate(&mut self) {
+        self.updating = true;
+        self.add.set_label(t("＋  添加目录", "＋  Add folder"));
+        self.volume_hint
+            .set_text(t("挂载卷 · 选择后扫描", "Volumes · select then scan"));
+        self.scan_volume
+            .set_label(t("扫描所选卷", "Scan selected volume"));
+        self.special_button
+            .set_label(t("Linux 专项清理", "Linux cleanup"));
+        self.save_button
+            .set_label(t("保存当前快照", "Save snapshot"));
+        self.history_button
+            .set_label(t("历史与报告", "History & reports"));
+        self.schedule_button.set_label(t("定时任务", "Schedule"));
+        self.lang_label.set_text(t("语言", "Language"));
+        self.theme_label.set_text(t("主题", "Theme"));
+        self.lang_combo.set_active(Some(match self.prefs.language {
+            Lang::Zh => 0,
+            Lang::En => 1,
+        }));
+        set_combo(&self.theme_combo, &theme_labels());
+        self.theme_combo.set_active(Some(match self.prefs.theme {
+            Theme::System => 0,
+            Theme::Light => 1,
+            Theme::Dark => 2,
+        }));
+        self.cancel.set_label(t("取消", "Cancel"));
+        set_combo(&self.kind, &kind_labels());
+        let ext_active = self.ext.active();
+        self.ext.remove_all();
+        self.ext.append_text(t("全部扩展名", "All extensions"));
+        for e in &self.extensions {
+            self.ext.append_text(&if e.is_empty() {
+                t("无扩展名", "No extension").to_string()
+            } else {
+                e.to_string_lossy().into_owned()
+            });
+        }
+        self.ext.set_active(Some(ext_active.unwrap_or(0)));
+        set_combo(&self.metric, &metric_labels());
+        set_combo(&self.mode, &mode_labels());
+        self.expr.set_placeholder_text(Some(t(
+            "高级筛选：glob=*.mp4;size=1024..",
+            "Filter: glob=*.mp4;size=1024..",
+        )));
+        self.expr.set_tooltip_text(Some(t(
+            "name=包含文字；glob=通配符；re=正则；size=字节下限..上限；mtime、atime=Unix 秒区间。用英文分号组合，回车应用。",
+            "name=substring; glob=wildcard; re=regex; size=byte min..max; mtime, atime=Unix-second range. Combine with semicolons and press Enter.",
+        )));
+        self.apply.set_label(t("应用", "Apply"));
+        set_combo(&self.special, &special_labels());
+        self.add_matches.set_label(t("加入匹配项", "Add matches"));
+        self.find.set_label(t("查重", "Find duplicates"));
+        self.basket_button.set_label(t("待清理", "Cleanup list"));
+        self.restore_button.set_label(t("恢复", "Restore"));
+        clear(&self.side);
+        for volume in self.volumes.clone() {
+            self.append_volume(volume);
+        }
+        match &self.summary_state {
+            SummaryState::Initial => {
+                self.summary
+                    .set_text(t("选择一个目录或挂载卷", "Select a folder or volume"));
+            }
+            SummaryState::Path(path) => self.summary.set_text(&path.display().to_string()),
+            SummaryState::Cancelled => {
+                self.summary.set_text(t("已取消", "Cancelled"));
+            }
+            SummaryState::Failed => {
+                self.summary.set_text(t("扫描失败", "Scan failed"));
+            }
+            SummaryState::FilterError => {
+                self.summary.set_text(t("筛选条件无效", "Invalid filter"));
+            }
+        }
+        if self.view.is_some() {
+            self.render();
+        } else {
+            self.detail.set_text(t(
+                "单击图表进入目录 · 双击列表展开 · 右键查看更多操作",
+                "Click chart to enter · double-click list to open · right-click for actions",
+            ));
+            if matches!(self.summary_state, SummaryState::Initial)
+                && self.source.is_none()
+                && !self.cancel.is_visible()
+            {
+                self.status.set_text(t("尚未扫描", "Not scanned yet"));
+            } else if matches!(self.summary_state, SummaryState::Cancelled) {
+                self.status.set_text(t("已取消", "Cancelled"));
+            }
+        }
+        self.updating = false;
+    }
+    fn change_language(&mut self, active: Option<u32>) {
+        let lang = if active == Some(1) {
+            Lang::En
+        } else {
+            Lang::Zh
+        };
+        if lang == self.prefs.language {
+            return;
+        }
+        self.prefs.language = lang;
+        i18n::set_language(lang);
+        let saved = self.prefs.save();
+        self.retranslate();
+        if let Err(e) = saved {
+            self.status
+                .set_text(&trf!("无法保存设置：{}", "Could not save settings: {}", e));
+        }
+    }
+    fn change_theme(&mut self, active: Option<u32>) {
+        let theme = match active {
+            Some(1) => Theme::Light,
+            Some(2) => Theme::Dark,
+            _ => Theme::System,
+        };
+        if theme == self.prefs.theme {
+            return;
+        }
+        self.prefs.theme = theme;
+        settings::apply_theme(theme, self.system_dark);
+        if let Err(e) = self.prefs.save() {
+            self.status
+                .set_text(&trf!("无法保存设置：{}", "Could not save settings: {}", e));
+        }
     }
     fn scan(&mut self, path: PathBuf) {
         self.invalidate();
@@ -356,13 +754,15 @@ impl Ui {
         clear(&self.crumbs);
         self.body.set_visible(false);
         self.cancel.set_visible(true);
+        self.summary_state = SummaryState::Path(path.clone());
+        self.note = Note::Empty;
         self.summary.set_text(&path.display().to_string());
         self.status.set_tooltip_text(None);
-        self.status.set_text("正在扫描…");
+        self.status.set_text(t("正在扫描…", "Scanning…"));
         self.detail.set_text("");
         self.kind.set_active(Some(0));
         self.ext.remove_all();
-        self.ext.append_text("全部扩展名");
+        self.ext.append_text(t("全部扩展名", "All extensions"));
         self.ext.set_active(Some(0));
         self.extensions.clear();
         let (tx, ver, cancel) = (self.tx.clone(), self.version, self.stop.clone());
@@ -381,20 +781,18 @@ impl Ui {
                     Box::new(diskcleaner_linux::history::Context::capture(&req, &result)),
                 ),
             );
-            let note = format!(
-                "{} · {} 个错误 · 跳过 {} 项",
-                if result.status == Status::Partial {
-                    "部分完成"
-                } else {
-                    "扫描完成"
-                },
-                result.errors.len(),
-                result.skipped.values().sum::<u64>()
-            );
+            let partial = result.status == Status::Partial;
+            let errors = result.errors.len();
+            let skipped = result.skipped.values().sum::<u64>();
             let data = result.snapshot.map(Arc::new).ok_or_else(|| {
-                format!("无法扫描：{:?} {:?}", result.errors.first(), result.skipped)
+                trf!(
+                    "无法扫描：{:?} {:?}",
+                    "Scan failed: {:?} {:?}",
+                    result.errors.first(),
+                    result.skipped
+                )
             });
-            emit(&tx, Event::Done(ver, data, note))
+            emit(&tx, Event::Done(ver, data, partial, errors, skipped))
         });
     }
     fn query(&mut self) {
@@ -403,7 +801,7 @@ impl Ui {
         };
         self.invalidate();
         self.cancel.set_visible(true);
-        self.status.set_text("正在汇总…");
+        self.status.set_text(t("正在汇总…", "Summarizing…"));
         let empty_only = self.special.active() == Some(2);
         self.expr.set_sensitive(!empty_only);
         self.kind.set_sensitive(!empty_only);
@@ -418,7 +816,8 @@ impl Ui {
                     self.body.set_visible(false);
                     self.view = None;
                     self.status.set_text(&e);
-                    self.summary.set_text("筛选条件无效");
+                    self.summary_state = SummaryState::FilterError;
+                    self.summary.set_text(t("筛选条件无效", "Invalid filter"));
                     return;
                 }
             }
@@ -433,9 +832,9 @@ impl Ui {
             kind: self
                 .kind
                 .active()
-                .filter(|&n| n > 0)
-                .and_then(|_| self.kind.active_text())
-                .map(|x| x.to_string()),
+                .and_then(|n| n.checked_sub(1))
+                .and_then(|i| KINDS.get(i as usize))
+                .map(|kind| (*kind).to_string()),
             ext: self
                 .ext
                 .active()
@@ -452,16 +851,18 @@ impl Ui {
     fn render(&mut self) {
         let Some(v) = &self.view else { return };
         let scope = v.q.scope;
-        self.summary.set_text(&format!(
+        self.summary.set_text(&trf!(
             "{}   ·   {} 个文件",
+            "{}   ·   {} files",
             bytes(v.size(scope)),
             v.data.total.files
         ));
         self.summary
             .set_tooltip_text(Some(&format!("{} B", v.size(scope))));
-        self.status.set_text(&format!(
+        self.status.set_text(&trf!(
             "{} · 目录开销 {}（另计）",
-            self.note,
+            "{} · directory overhead {} (separate)",
+            self.note.text(),
             bytes(v.data.total.directory_bytes)
         ));
         self.body.set_visible(true);
@@ -501,7 +902,12 @@ impl Ui {
             };
             line.append(&gtk::Image::from_icon_name(icon));
             let desc = if let Some(group) = self.basket.ids.get(&v.snap.nodes()[i].identity) {
-                format!("[重复组 {group}] {}", v.name(i))
+                trf!(
+                    "[重复组 {}] {}",
+                    "[duplicate group {}] {}",
+                    group,
+                    v.name(i)
+                )
             } else {
                 v.name(i)
             };
@@ -521,7 +927,7 @@ impl Ui {
         clear(&self.pages);
         let tx = self.tx.clone();
         let page = self.page;
-        let prev = button("上一页", move || {
+        let prev = button(t("上一页", "Previous"), move || {
             emit(&tx, Event::Page(page.saturating_sub(1)))
         });
         prev.set_sensitive(page > 0);
@@ -532,15 +938,26 @@ impl Ui {
             items.len().div_ceil(PAGE).max(1)
         ))));
         let tx = self.tx.clone();
-        let next = button("下一页", move || emit(&tx, Event::Page(page + 1)));
+        let next = button(t("下一页", "Next"), move || {
+            emit(&tx, Event::Page(page + 1))
+        });
         next.set_sensitive(start + PAGE < items.len());
         self.pages.append(&next);
         self.detail.set_text(if items.is_empty() {
-            "当前范围没有可显示的项目"
+            t(
+                "当前范围没有可显示的项目",
+                "No items to display in this scope",
+            )
         } else if v.size(scope) == 0 {
-            "当前口径合计为零，请查看列表或切换大小口径"
+            t(
+                "当前口径合计为零，请查看列表或切换大小口径",
+                "The total for this metric is zero; check the list or switch the size metric",
+            )
         } else {
-            "单击图表进入目录 · 双击列表展开 · 右键查看更多操作"
+            t(
+                "单击图表进入目录 · 双击列表展开 · 右键查看更多操作",
+                "Click chart to enter · double-click list to open · right-click for actions",
+            )
         });
         if let Some(i) = self.selected {
             self.select(i)
@@ -590,15 +1007,23 @@ impl Ui {
                 if let Some(v) = &self.view
                     && v.q.filtered()
                 {
-                    self.handle(Event::Action(self.version, "加入待清理", v.q.scope));
+                    self.handle(Event::Action(
+                        self.version,
+                        RowAction::AddCleanup,
+                        v.q.scope,
+                    ));
                 } else {
-                    self.status.set_text("请先应用筛选条件，再加入匹配项")
+                    self.status.set_text(t(
+                        "请先应用筛选条件，再加入匹配项",
+                        "Apply a filter before adding matches",
+                    ))
                 }
             }
             Event::InspectSpecial => self.inspect_special(),
             Event::Inventory(ver, inventory) if ver == self.version => {
                 self.cancel.set_visible(false);
-                self.status.set_text("专项检查完成");
+                self.status
+                    .set_text(t("专项检查完成", "Local cleanup scan complete"));
                 self.render();
                 self.show_special(inventory)
             }
@@ -609,8 +1034,11 @@ impl Ui {
             Event::Review(rev, items, preview) if rev == self.basket.revision => {
                 self.basket.selected = items;
                 self.basket.revision += 1;
-                self.status
-                    .set_text(&format!("清单已保存：{} 项", self.basket.selected.len()));
+                self.status.set_text(&trf!(
+                    "清单已保存：{} 项",
+                    "Cleanup list saved: {} items",
+                    self.basket.selected.len()
+                ));
                 if preview {
                     self.preview()
                 }
@@ -627,34 +1055,24 @@ impl Ui {
                 if let Some(s) = &self.source {
                     self.scan(s.path(0))
                 }
-                self.message("操作结果", &text)
+                self.message(t("操作结果", "Operation result"), &text)
             }
-            Event::Volume(path, title) => {
-                let b = gtk::ToggleButton::new();
-                if let Some(first) = self.side.first_child() {
-                    b.set_group(first.downcast_ref::<gtk::ToggleButton>())
-                }
-                let text = label(&title);
-                text.set_max_width_chars(20);
-                b.set_child(Some(&text));
-                b.set_tooltip_text(Some(&title));
-                let chosen = self.volume.clone();
-                b.connect_toggled(move |b| {
-                    if b.is_active() {
-                        chosen.replace(Some(path.clone()));
-                    }
-                });
-                self.side.append(&b);
-                if self.side.first_child().as_ref() == Some(b.upcast_ref()) {
-                    b.set_active(true)
-                }
+            Event::Volume(entry) => {
+                self.volumes.push(entry.clone());
+                self.append_volume(entry);
             }
             Event::Scan(p) => self.scan(p),
-            Event::Progress(ver, n) if ver == self.version => {
-                self.status.set_text(&format!("扫描中 · 已访问 {n} 项"))
-            }
-            Event::Done(ver, r, note) if ver == self.version => {
-                self.note = note;
+            Event::Progress(ver, n) if ver == self.version => self.status.set_text(&trf!(
+                "扫描中 · 已访问 {} 项",
+                "Scanning · {} items visited",
+                n
+            )),
+            Event::Done(ver, r, partial, errors, skipped) if ver == self.version => {
+                self.note = Note::Scan {
+                    partial,
+                    errors,
+                    skipped,
+                };
                 self.scope = 0;
                 match r {
                     Ok(s) => {
@@ -665,7 +1083,8 @@ impl Ui {
                         self.cancel.set_visible(false);
                         self.status.set_text(&err);
                         self.status.set_tooltip_text(Some(&err));
-                        self.summary.set_text("扫描失败")
+                        self.summary_state = SummaryState::Failed;
+                        self.summary.set_text(t("扫描失败", "Scan failed"))
                     }
                 }
             }
@@ -675,9 +1094,9 @@ impl Ui {
                     for e in &self.extensions {
                         self.ext.append_text(
                             if e.is_empty() {
-                                "无扩展名".into()
+                                t("无扩展名", "No extension").to_string()
                             } else {
-                                e.to_string_lossy()
+                                e.to_string_lossy().into_owned()
                             }
                             .as_ref(),
                         )
@@ -691,12 +1110,15 @@ impl Ui {
             }
             Event::Cancel if self.basket.busy => {
                 self.stop.store(true, Ordering::Release);
-                self.status.set_text("正在停止，已完成项目不会撤销");
+                self.status.set_text(t(
+                    "正在停止，已完成项目不会撤销",
+                    "Stopping; completed items will not be undone",
+                ));
             }
             Event::Cancel => {
                 self.invalidate();
                 self.cancel.set_visible(false);
-                self.status.set_text("已取消");
+                self.status.set_text(t("已取消", "Cancelled"));
                 if let Some(v) = &self.view {
                     self.scope = v.q.scope;
                     self.special.set_active(Some(if v.q.empty_only {
@@ -712,11 +1134,7 @@ impl Ui {
                     self.kind.set_active(Some(
                         v.q.kind
                             .as_ref()
-                            .and_then(|k| {
-                                ["视频", "音频", "图片", "文档", "压缩包", "未知"]
-                                    .iter()
-                                    .position(|s| s == k)
-                            })
+                            .and_then(|k| KINDS.iter().position(|s| s == k))
                             .map_or(0, |i| i as u32 + 1),
                     ));
                     self.ext.set_active(Some(
@@ -726,7 +1144,8 @@ impl Ui {
                             .map_or(0, |i| i as u32 + 1),
                     ));
                 } else {
-                    self.summary.set_text("已取消")
+                    self.summary_state = SummaryState::Cancelled;
+                    self.summary.set_text(t("已取消", "Cancelled"))
                 }
                 self.render();
             }
@@ -773,11 +1192,14 @@ impl Ui {
                     let path = v.snap.path(i);
                     let file = gio::File::for_path(&path);
                     match action {
-                        "加入待清理" => {
+                        RowAction::AddCleanup => {
                             if self.cancel.is_visible()
                                 || self.expr.text().as_str() != v.q.expression
                             {
-                                self.status.set_text("请先应用筛选并等待汇总完成");
+                                self.status.set_text(t(
+                                    "请先应用筛选并等待汇总完成",
+                                    "Apply the filter and wait for summarization to finish",
+                                ));
                                 return;
                             }
                             let selected = v.selection(i);
@@ -803,35 +1225,45 @@ impl Ui {
                                 self.basket.selected.remove(&id);
                             }
                             self.basket.revision += 1;
-                            self.status.set_text(&format!(
+                            self.status.set_text(&trf!(
                                 "待清理 {} 项 · 点击待清理核对",
+                                "Cleanup list: {} items · click Cleanup list to review",
                                 self.basket.selected.len()
                             ))
                         }
-                        "保护此路径" => {
+                        RowAction::Protect => {
                             self.basket.protected.push(path);
                             self.basket.revision += 1;
-                            self.status.set_text("本次会话已保护此路径")
+                            self.status.set_text(t(
+                                "本次会话已保护此路径",
+                                "Protected this path for this session",
+                            ))
                         }
 
-                        "复制路径" => self.win.clipboard().set_text(&path.to_string_lossy()),
-                        "属性" => {
+                        RowAction::CopyPath => {
+                            self.win.clipboard().set_text(&path.to_string_lossy())
+                        }
+                        RowAction::Properties => {
                             let u = v.data.usage[i];
                             let dialog = gtk::MessageDialog::builder()
                                 .transient_for(&self.win)
                                 .modal(true)
                                 .buttons(gtk::ButtonsType::Close)
                                 .text(path.to_string_lossy())
-                                .secondary_text(format!(
+                                .secondary_text(trf!(
                                     "逻辑大小 {} B\n已分配 {} B\n目录开销 {} B\n文件数 {}",
-                                    u.logical, u.allocated, u.directory_bytes, u.files
+                                    "Logical size {} B\nAllocated {} B\nDirectory overhead {} B\nFiles {}",
+                                    u.logical,
+                                    u.allocated,
+                                    u.directory_bytes,
+                                    u.files
                                 ))
                                 .build();
                             dialog.connect_response(|d, _| d.close());
                             dialog.present()
                         }
-                        _ => {
-                            let target = if action == "打开所在目录" {
+                        RowAction::Open | RowAction::OpenParent => {
+                            let target = if action == RowAction::OpenParent {
                                 file.parent().unwrap_or(file)
                             } else {
                                 file
@@ -865,16 +1297,16 @@ fn actions(tx: Sender<Event>, ver: u64, id: usize) -> gtk::Popover {
     let pop = gtk::Popover::new();
     let group = gtk::Box::new(Vertical, 2);
     for action in [
-        "打开",
-        "打开所在目录",
-        "复制路径",
-        "属性",
-        "保护此路径",
-        "加入待清理",
+        RowAction::Open,
+        RowAction::OpenParent,
+        RowAction::CopyPath,
+        RowAction::Properties,
+        RowAction::Protect,
+        RowAction::AddCleanup,
     ] {
         let sender = tx.clone();
         let weak = pop.downgrade();
-        group.append(&button(action, move || {
+        group.append(&button(action.label(), move || {
             if let Some(p) = weak.upgrade() {
                 p.popdown()
             }
@@ -974,13 +1406,41 @@ fn setup(app: &gtk::Application) -> Rc<RefCell<Ui>> {
         c.connect_changed(move |_| {
             if let Some(ui) = weak.upgrade()
                 && let Ok(u) = ui.try_borrow()
+                && !u.updating
             {
                 emit(&u.tx, Event::Filter)
             }
         });
     }
-    let sender = tx.clone();
-    u.mode.connect_changed(move |_| emit(&sender, Event::Mode));
+    let weak = Rc::downgrade(&ui);
+    u.mode.connect_changed(move |_| {
+        if let Some(ui) = weak.upgrade()
+            && let Ok(u) = ui.try_borrow()
+            && !u.updating
+        {
+            emit(&u.tx, Event::Mode)
+        }
+    });
+    let weak = Rc::downgrade(&ui);
+    u.lang_combo.connect_changed(move |c| {
+        let active = c.active();
+        if let Some(ui) = weak.upgrade()
+            && let Ok(mut u) = ui.try_borrow_mut()
+            && !u.updating
+        {
+            u.change_language(active)
+        }
+    });
+    let weak = Rc::downgrade(&ui);
+    u.theme_combo.connect_changed(move |c| {
+        let active = c.active();
+        if let Some(ui) = weak.upgrade()
+            && let Ok(mut u) = ui.try_borrow_mut()
+            && !u.updating
+        {
+            u.change_theme(active)
+        }
+    });
     thread::spawn(move || {
         if let Ok(volumes) = mounts() {
             for m in volumes.into_iter().filter(|m| {
@@ -991,15 +1451,18 @@ fn setup(app: &gtk::Application) -> Rc<RefCell<Ui>> {
                     && !m.path.starts_with("/dev")
                     && (!m.path.starts_with("/run") || m.path.starts_with("/run/media"))
             }) {
-                let title = format!(
-                    "{}  ·  {}\n{}",
-                    m.path.display(),
-                    m.filesystem,
-                    m.capacity()
-                        .map(|(t, _, a)| format!("{} 可用 / {}", bytes(a), bytes(t)))
-                        .unwrap_or_else(|_| "容量未知".into())
-                );
-                emit(&tx, Event::Volume(m.path, title))
+                let capacity = m
+                    .capacity()
+                    .ok()
+                    .map(|(total, _, available)| (available, total));
+                emit(
+                    &tx,
+                    Event::Volume(VolumeEntry {
+                        path: m.path,
+                        filesystem: m.filesystem,
+                        capacity,
+                    }),
+                )
             }
         }
     });

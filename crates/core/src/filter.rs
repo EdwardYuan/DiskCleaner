@@ -1,4 +1,4 @@
-use crate::{Node, category};
+use crate::{Node, i18n::t, trf};
 use regex::bytes::Regex;
 use std::path::Path;
 
@@ -16,19 +16,21 @@ fn range<T: Ord + std::str::FromStr>(
     min: T,
     max: T,
 ) -> Result<std::ops::Range<T>, String> {
-    let (a, b) = value.split_once("..").ok_or("区间格式应为 下限..上限")?;
+    let (a, b) = value
+        .split_once("..")
+        .ok_or(t("区间格式应为 下限..上限", "Range must be min..max"))?;
     let start = if a.is_empty() {
         min
     } else {
-        a.parse().map_err(|_| "无效下限")?
+        a.parse().map_err(|_| t("无效下限", "Invalid minimum"))?
     };
     let end = if b.is_empty() {
         max
     } else {
-        b.parse().map_err(|_| "无效上限")?
+        b.parse().map_err(|_| t("无效上限", "Invalid maximum"))?
     };
     if start >= end || (a.is_empty() && b.is_empty()) {
-        return Err("区间为空".into());
+        return Err(t("区间为空", "Range is empty").into());
     }
     Ok(start..end)
 }
@@ -37,9 +39,11 @@ impl Filter {
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut f = Self::default();
         for part in text.split(';').map(str::trim).filter(|p| !p.is_empty()) {
-            let (k, v) = part.split_once('=').ok_or("请使用 字段=条件")?;
+            let (k, v) = part
+                .split_once('=')
+                .ok_or(t("请使用 字段=条件", "Use field=value"))?;
             if v.is_empty() {
-                return Err("条件不能为空".into());
+                return Err(t("条件不能为空", "Value cannot be empty").into());
             }
             match k {
                 "name" | "glob" | "re" => {
@@ -60,7 +64,9 @@ impl Filter {
                 "size" => f.size.push(range(v, 0, u128::MAX)?),
                 "mtime" => f.modified.push(range(v, i128::MIN, i128::MAX)?),
                 "atime" => f.accessed.push(range(v, i128::MIN, i128::MAX)?),
-                _ => return Err(format!("未知字段：{k}")),
+                _ => {
+                    return Err(trf!("未知字段：{}", "Unknown field: {}", k));
+                }
             }
         }
         Ok(f)
@@ -79,7 +85,9 @@ impl Filter {
                 .extension()
                 .unwrap_or_default()
                 .to_ascii_lowercase();
-            if !self.kinds.is_empty() && !self.kinds.iter().any(|k| k == category(&ext)) {
+            if !self.kinds.is_empty()
+                && !self.kinds.iter().any(|k| crate::category_matches(k, &ext))
+            {
                 return false;
             }
             if !self.extensions.is_empty() && !self.extensions.iter().any(|e| ext == e.as_str()) {

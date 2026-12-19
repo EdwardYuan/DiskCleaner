@@ -1,6 +1,6 @@
 use super::*;
 use crate::{Scanner, duplicates::Duplicates};
-use diskcleaner_core::{ScanRequest, Snapshot, Status};
+use diskcleaner_core::{ScanRequest, Snapshot, Status, i18n::t, trf};
 use std::{collections::BTreeSet, fs, sync::Arc};
 
 fn idle(browser: &str) -> Result<(), String> {
@@ -14,7 +14,11 @@ fn idle(browser: &str) -> Result<(), String> {
             && let Ok(name) = fs::read_to_string(proc.path().join("comm"))
             && name.trim().to_ascii_lowercase().starts_with(browser)
         {
-            return Err(format!("{browser} 正在运行，已跳过"));
+            return Err(trf!(
+                "{} 正在运行，已跳过",
+                "{} is running; skipped",
+                browser
+            ));
         }
     }
     Ok(())
@@ -45,7 +49,7 @@ fn select(
         idle(b)?
     }
     if !base.is_absolute() || base.canonicalize().as_deref().ok() != Some(base) {
-        return Err("缓存目录路径不可信".into());
+        return Err(t("缓存目录路径不可信", "Cache directory path is untrusted").into());
     }
     let scan = Scanner::default().scan(
         ScanRequest {
@@ -56,9 +60,13 @@ fn select(
         |_| {},
     );
     if scan.status != Status::Complete {
-        return Err("扫描不完整，无法安全处理".into());
+        return Err(t(
+            "扫描不完整，无法安全处理",
+            "Scan is incomplete; cannot proceed safely",
+        )
+        .into());
     }
-    let snap = Arc::new(scan.snapshot.ok_or("无快照")?);
+    let snap = Arc::new(scan.snapshot.ok_or(t("无快照", "No snapshot"))?);
     let mut ids = BTreeSet::new();
     let mut total = 0u128;
     let mut stamps = vec![];
@@ -126,7 +134,7 @@ fn select(
     let item = Candidate {
         paths: stamps.into_iter().map(|s| s.0).collect(),
         rule,
-        target: format!("{base:?} · {} 个文件", ids.len()),
+        target: trf!("{:?} · {} 个文件", "{:?} · {} files", base, ids.len()),
         bytes: Some(total),
         version: h.finalize().to_hex().to_string(),
         action: Action::Files {
@@ -147,7 +155,13 @@ pub(super) fn discover(
         .map(PathBuf::from)
         .filter(|h| h.is_absolute())
     else {
-        out.notes.push("无法识别用户目录".into());
+        out.notes.push(
+            t(
+                "无法识别用户目录",
+                "Cannot identify the user home directory",
+            )
+            .into(),
+        );
         return;
     };
     let cache = std::env::var_os("XDG_CACHE_HOME")
@@ -208,12 +222,16 @@ pub(super) fn prepare(
     stop: &AtomicBool,
 ) -> Result<CleanupPlan, String> {
     let Action::Files { base, browser } = &item.action else {
-        return Err("无效缓存规则".into());
+        return Err(t("无效缓存规则", "Invalid cache rule").into());
     };
-    let s =
-        select(item.rule, base, browser.as_deref(), now(), protected, stop)?.ok_or("目标消失")?;
+    let s = select(item.rule, base, browser.as_deref(), now(), protected, stop)?
+        .ok_or(t("目标消失", "Target disappeared"))?;
     if s.item != *item {
-        return Err("缓存内容已变化，请重新检查".into());
+        return Err(t(
+            "缓存内容已变化，请重新检查",
+            "Cache contents changed; please check again",
+        )
+        .into());
     }
     CleanupPlan::freeze(s.snap, &s.ids, &Duplicates::default(), protected.to_vec())
 }

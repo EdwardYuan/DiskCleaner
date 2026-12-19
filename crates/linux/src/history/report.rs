@@ -1,4 +1,5 @@
 use super::*;
+use diskcleaner_core::i18n::{is_zh, t};
 use std::io::{BufWriter, Write};
 
 fn csv(s: &str) -> String {
@@ -21,10 +22,10 @@ fn html(s: &str) -> String {
 impl Store {
     /// Export a consistent read transaction. Publish only complete files, never overwrite.
     pub fn export(&self, id: i64, dest: &Path) -> Result<()> {
-        let format = dest
-            .extension()
-            .and_then(|e| e.to_str())
-            .ok_or("请使用 .json、.csv 或 .html")?;
+        let format = dest.extension().and_then(|e| e.to_str()).ok_or(t(
+            "请使用 .json、.csv 或 .html",
+            "Use .json, .csv, or .html",
+        ))?;
         let tx = self.db.unchecked_transaction()?;
         let meta = self.meta(id)?;
         let temp = dest.with_file_name(format!(".diskcleaner-{}-{id}.tmp", std::process::id()));
@@ -58,18 +59,32 @@ impl Store {
                     csv(&meta.to_string())
                 )?,
                 "html" => {
-                    w.write_all(include_bytes!("report-head.html"))?;
-                    let status = if meta["complete"] == true {
-                        "完整"
+                    let head = include_str!("report-head.html");
+                    let head = if is_zh() {
+                        head.to_string()
                     } else {
-                        "部分完成"
+                        head.replace("lang=\"zh-CN\"", "lang=\"en\"")
+                            .replace("空间报告", "Space report")
                     };
-                    writeln!(w, "<h1>快照 #{id} · {status}</h1><section>")?;
+                    w.write_all(head.as_bytes())?;
+                    let status = if meta["complete"] == true {
+                        t("完整", "Complete")
+                    } else {
+                        t("部分完成", "Partially complete")
+                    };
+                    writeln!(
+                        w,
+                        "<h1>{} #{id} · {status}</h1><section>",
+                        t("快照", "Snapshot")
+                    )?;
                     for (field, name) in [
-                        ("files", "文件数"),
-                        ("logical", "逻辑大小 (B)"),
-                        ("allocated", "已分配 (B)"),
-                        ("directory_bytes", "目录开销 (B)"),
+                        ("files", t("文件数", "Files")),
+                        ("logical", t("逻辑大小 (B)", "Logical size (B)")),
+                        ("allocated", t("已分配 (B)", "Allocated (B)")),
+                        (
+                            "directory_bytes",
+                            t("目录开销 (B)", "Directory overhead (B)"),
+                        ),
                     ] {
                         let value = &meta[field];
                         writeln!(
@@ -80,20 +95,43 @@ impl Store {
                     }
                     writeln!(
                         w,
-                        "</section><p>{}。目录行包含下级汇总，请勿与文件行重复相加。</p>",
-                        html(meta["result"].as_str().unwrap_or_default())
+                        "</section><p>{}{}</p>",
+                        html(meta["result"].as_str().unwrap_or_default()),
+                        t(
+                            "。目录行包含下级汇总，请勿与文件行重复相加。",
+                            ". Directory rows already include their children; do not add them to file rows again."
+                        )
                     )?;
                     writeln!(
                         w,
-                        "<details><summary>扫描范围、跳过项与完整记录</summary><pre>{}</pre></details>",
+                        "<details><summary>{}</summary><pre>{}</pre></details>",
+                        t(
+                            "扫描范围、跳过项与完整记录",
+                            "Scan scope, skipped items, and full record"
+                        ),
                         html(&serde_json::to_string_pretty(&meta)?)
                     )?;
                     writeln!(
                         w,
-                        "<main><table><thead><tr><th>路径</th><th>原始字节</th><th>目录</th><th>逻辑 (B)</th><th>已分配 (B)</th><th>目录开销 (B)</th><th>修改时间 (Unix)</th><th>挂载 ID</th><th>不完整</th></tr></thead><tbody>"
+                        "<main><table><thead><tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th></tr></thead><tbody>",
+                        t("路径", "Path"),
+                        t("原始字节", "Raw bytes"),
+                        t("目录", "Directory"),
+                        t("逻辑 (B)", "Logical (B)"),
+                        t("已分配 (B)", "Allocated (B)"),
+                        t("目录开销 (B)", "Directory overhead (B)"),
+                        t("修改时间 (Unix)", "Modified (Unix)"),
+                        t("挂载 ID", "Mount ID"),
+                        t("不完整", "Incomplete")
                     )?;
                 }
-                _ => return Err("仅支持 json、csv、html".into()),
+                _ => {
+                    return Err(t(
+                        "仅支持 json、csv、html",
+                        "Only json, csv, and html are supported",
+                    )
+                    .into());
+                }
             }
             let mut query = self.db.prepare(ROWS)?;
             let mut rows = query.query([id])?;

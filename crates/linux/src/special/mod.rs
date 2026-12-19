@@ -3,6 +3,7 @@ mod cache;
 mod commands;
 mod system;
 use crate::cleanup::CleanupPlan;
+use diskcleaner_core::{i18n::t, trf};
 use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
@@ -41,31 +42,118 @@ use Rule::*;
 impl Rule {
     pub fn info(self) -> (&'static str, &'static str) {
         match self {
-            Thumbnail => ("thumbnail.v1", "30 天前的缩略图，可按需重建"),
+            Thumbnail => (
+                "thumbnail.v1",
+                t(
+                    "30 天前的缩略图，可按需重建",
+                    "Thumbnails older than 30 days; they can be regenerated as needed",
+                ),
+            ),
             Firefox => (
                 "firefox.v1",
-                "Firefox 配置中的 cache2/entries，不含历史和凭据",
+                t(
+                    "Firefox 配置中的 cache2/entries，不含历史和凭据",
+                    "cache2/entries in Firefox profiles; excludes history and credentials",
+                ),
             ),
             Chromium => (
                 "chromium.v1",
-                "Chromium / Chrome 的 Cache_Data，不含个人配置",
+                t(
+                    "Chromium / Chrome 的 Cache_Data，不含个人配置",
+                    "Cache_Data in Chromium / Chrome; excludes personal profiles",
+                ),
             ),
-            Pip => ("pip.v1", "pip 的 HTTP 下载缓存，之后可能重新下载"),
-            Npm => ("npm.v1", "npm 的内容寻址下载缓存，不含项目依赖"),
-            Build => ("build.v1", "构建输出，可能包含自定义文件，仅供检查"),
-            Dependency => ("dependency.v1", "项目依赖，可能包含本地修改，仅供检查"),
-            Font => ("font.v1", "系统生成的字体索引缓存"),
-            Apt => ("apt.v1", "APT 已下载的 deb 包，不卸载软件"),
-            Snap => ("snap.v1", "停用的旧修订，移除后无法直接回滚"),
-            Flatpak => ("flatpak.v1", "Flatpak 判定未使用的运行时，不删除应用数据"),
-            Container => ("docker.container.v1", "已退出容器，可能包含未保存的可写层"),
-            Image => ("docker.image.v1", "无标签悬空镜像，不清理父镜像"),
+            Pip => (
+                "pip.v1",
+                t(
+                    "pip 的 HTTP 下载缓存，之后可能重新下载",
+                    "pip HTTP download cache; packages may be downloaded again later",
+                ),
+            ),
+            Npm => (
+                "npm.v1",
+                t(
+                    "npm 的内容寻址下载缓存，不含项目依赖",
+                    "npm content-addressed download cache; excludes project dependencies",
+                ),
+            ),
+            Build => (
+                "build.v1",
+                t(
+                    "构建输出，可能包含自定义文件，仅供检查",
+                    "Build output; may contain custom files and is for inspection only",
+                ),
+            ),
+            Dependency => (
+                "dependency.v1",
+                t(
+                    "项目依赖，可能包含本地修改，仅供检查",
+                    "Project dependencies; may contain local modifications and is for inspection only",
+                ),
+            ),
+            Font => (
+                "font.v1",
+                t(
+                    "系统生成的字体索引缓存",
+                    "System-generated font index cache",
+                ),
+            ),
+            Apt => (
+                "apt.v1",
+                t(
+                    "APT 已下载的 deb 包，不卸载软件",
+                    "Downloaded APT .deb packages; does not uninstall software",
+                ),
+            ),
+            Snap => (
+                "snap.v1",
+                t(
+                    "停用的旧修订，移除后无法直接回滚",
+                    "Disabled old revisions; removing them prevents direct rollback",
+                ),
+            ),
+            Flatpak => (
+                "flatpak.v1",
+                t(
+                    "Flatpak 判定未使用的运行时，不删除应用数据",
+                    "Runtimes reported unused by Flatpak; does not remove application data",
+                ),
+            ),
+            Container => (
+                "docker.container.v1",
+                t(
+                    "已退出容器，可能包含未保存的可写层",
+                    "Exited containers; may contain unsaved writable layers",
+                ),
+            ),
+            Image => (
+                "docker.image.v1",
+                t(
+                    "无标签悬空镜像，不清理父镜像",
+                    "Untagged dangling images; parent images are not removed",
+                ),
+            ),
             Volume => (
                 "docker.volume.v1",
-                "未引用的本地卷，可能含数据库，必须单独确认",
+                t(
+                    "未引用的本地卷，可能含数据库，必须单独确认",
+                    "Unreferenced local volumes; may contain databases, so confirm each one separately",
+                ),
             ),
-            Builder => ("docker.build.v1", "默认构建器中可回收的缓存记录"),
-            Journal => ("journal.v1", "30 天前的归档日志，不含活动日志"),
+            Builder => (
+                "docker.build.v1",
+                t(
+                    "默认构建器中可回收的缓存记录",
+                    "Reclaimable cache records in the default builder",
+                ),
+            ),
+            Journal => (
+                "journal.v1",
+                t(
+                    "30 天前的归档日志，不含活动日志",
+                    "Archived logs older than 30 days; excludes active logs",
+                ),
+            ),
         }
     }
 }
@@ -108,17 +196,30 @@ impl Candidate {
     pub fn describe(&self) -> String {
         let (code, why) = self.rule.info();
         let risk = match self.action {
-            Action::Files { .. } if self.rule == Thumbnail => "低风险 · 系统回收站",
-            Action::Files { .. } => "手动 · 系统回收站",
-            Action::Admin => "需管理员授权 · 不可恢复",
-            Action::Tool => "高风险 · 不可恢复",
-            Action::Inspect => "只读",
+            Action::Files { .. } if self.rule == Thumbnail => {
+                t("低风险 · 系统回收站", "Low risk · system trash")
+            }
+            Action::Files { .. } => t("手动 · 系统回收站", "Manual · system trash"),
+            Action::Admin => t(
+                "需管理员授权 · 不可恢复",
+                "Admin authorization · irreversible",
+            ),
+            Action::Tool => t("高风险 · 不可恢复", "High risk · irreversible"),
+            Action::Inspect => t("只读", "Read-only"),
         };
         let amount = self
             .bytes
-            .map(|b| format!("{b} B（已分配）"))
-            .unwrap_or_else(|| "大小未知".into());
-        format!("{code} · {risk} · {amount}\n{}\n{why}", self.target)
+            .map(|b| trf!("{} B（已分配）", "{} B (allocated)", b))
+            .unwrap_or_else(|| t("大小未知", "Size unknown").into());
+        trf!(
+            "{} · {} · {}\n{}\n{}",
+            "{} · {} · {}\n{}\n{}",
+            code,
+            risk,
+            amount,
+            self.target,
+            why
+        )
     }
 }
 #[derive(Default)]
@@ -157,9 +258,11 @@ pub fn discover(project: Option<&Path>, protected: &[PathBuf], stop: &AtomicBool
     }
     commands::discover(&commands::Local, stop, &mut result);
     if result.candidates.iter().any(|i| i.action == Action::Admin) && !commands::trusted(HELPER) {
-        result
-            .notes
-            .push(format!("管理员操作仅预览：未安装可信助手 {HELPER}"));
+        result.notes.push(trf!(
+            "管理员操作仅预览：未安装可信助手 {}",
+            "Administrator actions are preview only: trusted helper {} is not installed",
+            HELPER
+        ));
     }
     result.normalize();
     result
@@ -176,23 +279,23 @@ pub fn execute(
     stop: &AtomicBool,
 ) -> Result<Prepared, String> {
     if stop.load(Ordering::Acquire) {
-        return Err("已取消".into());
+        return Err(t("已取消", "Cancelled").into());
     }
     match &item.action {
-        Action::Inspect => Err("此项只供检查".into()),
+        Action::Inspect => Err(t("此项只供检查", "This item is for inspection only").into()),
         Action::Files { .. } => cache::prepare(&item, protected, stop).map(Prepared::Files),
         Action::Tool => commands::execute(&commands::Local, &item, stop).map(Prepared::External),
         Action::Admin => {
             if matches!(item.rule, Font | Apt | Journal)
                 && system::inspect(item.rule, now(), protected)?.as_ref() != Some(&item)
             {
-                return Err("预览范围已变化".into());
+                return Err(t("预览范围已变化", "The previewed scope changed").into());
             }
             if item.rule == Snap {
                 commands::recheck(&commands::Local, &item, stop)?
             }
             if stop.load(Ordering::Acquire) {
-                return Err("已取消".into());
+                return Err(t("已取消", "Cancelled").into());
             }
             commands::authorize(&item).map(Prepared::External)
         }

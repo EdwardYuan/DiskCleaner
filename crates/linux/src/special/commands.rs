@@ -1,4 +1,5 @@
 use super::*;
+use diskcleaner_core::{i18n::t, trf};
 use std::{
     io::Read,
     os::unix::fs::MetadataExt,
@@ -50,7 +51,11 @@ fn read(mut r: impl Read) -> std::io::Result<Vec<u8>> {
 impl Runner for Local {
     fn run(&self, tool: &str, args: &[&str], write: bool) -> Result<String, String> {
         if !trusted(tool) {
-            return Err(format!("{tool} 缺失或路径不可信"));
+            return Err(trf!(
+                "{} 缺失或路径不可信",
+                "{} is missing or its path is untrusted",
+                tool
+            ));
         }
         let mut cmd = Command::new(tool);
         cmd.env_clear()
@@ -82,8 +87,14 @@ impl Runner for Local {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| e.to_string())?;
-        let stdout = child.stdout.take().ok_or("无法读取输出")?;
-        let stderr = child.stderr.take().ok_or("无法读取错误")?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or(t("无法读取输出", "Cannot read stdout"))?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or(t("无法读取错误", "Cannot read stderr"))?;
         let out = thread::spawn(move || read(stdout));
         let err = thread::spawn(move || read(stderr));
         let start = Instant::now();
@@ -94,17 +105,17 @@ impl Runner for Local {
             if start.elapsed() > Duration::from_secs(if write { 120 } else { 8 }) {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("工具超时；状态未确认，请重新检查，不自动重试".into());
+                return Err(t("工具超时；状态未确认，请重新检查，不自动重试", "Tool timed out; status is unconfirmed. Check again; it will not be retried automatically").into());
             }
             thread::sleep(Duration::from_millis(25))
         };
         let output = out
             .join()
-            .map_err(|_| "输出异常")?
+            .map_err(|_| t("输出异常", "Output thread failed"))?
             .map_err(|e| e.to_string())?;
         let error = err
             .join()
-            .map_err(|_| "错误输出异常")?
+            .map_err(|_| t("错误输出异常", "Error output thread failed"))?
             .map_err(|e| e.to_string())?;
         if !status.success() {
             return Err(format!(
@@ -116,9 +127,9 @@ impl Runner for Local {
             ));
         }
         if output.len() > 4 * 1024 * 1024 {
-            return Err("输出过大，停止解析".into());
+            return Err(t("输出过大，停止解析", "Output too large; stopped parsing").into());
         }
-        String::from_utf8(output).map_err(|_| "无效输出".into())
+        String::from_utf8(output).map_err(|_| t("无效输出", "Invalid output").into())
     }
 }
 fn safe(s: &str) -> bool {
@@ -203,9 +214,13 @@ pub(super) fn list(r: &impl Runner, rule: Rule) -> Result<Vec<Candidate>, String
         }
         Flatpak => {
             r.run(FLATPAK, &["--version"], false)?;
-            let text = r
-                .run(PYTHON, &["-I", "-c", UNUSED], false)
-                .map_err(|e| format!("需要系统 Python GI 与 gir1.2-flatpak-1.0：{e}"))?;
+            let text = r.run(PYTHON, &["-I", "-c", UNUSED], false).map_err(|e| {
+                trf!(
+                    "需要系统 Python GI 与 gir1.2-flatpak-1.0：{}",
+                    "Requires system Python GI and gir1.2-flatpak-1.0: {}",
+                    e
+                )
+            })?;
             for line in text.lines() {
                 let parts: Vec<_> = line.split_whitespace().collect();
                 if let [scope, id, commit] = parts.as_slice()
@@ -270,7 +285,7 @@ pub(super) fn list(r: &impl Runner, rule: Rule) -> Result<Vec<Candidate>, String
                 items.push(candidate(rule, id.into(), &signature))
             }
         }
-        _ => return Err("未知工具".into()),
+        _ => return Err(t("未知工具", "Unknown tool").into()),
     }
     Ok(items)
 }
@@ -287,7 +302,11 @@ pub(super) fn discover(r: &impl Runner, stop: &AtomicBool, out: &mut Inventory) 
 }
 pub(super) fn recheck(r: &impl Runner, item: &Candidate, stop: &AtomicBool) -> Result<(), String> {
     if stop.load(Ordering::Relaxed) || !list(r, item.rule)?.contains(item) {
-        return Err("对象已变化、已被引用或已取消".into());
+        return Err(t(
+            "对象已变化、已被引用或已取消",
+            "The object changed, became referenced, or was cancelled",
+        )
+        .into());
     }
     Ok(())
 }
@@ -298,12 +317,14 @@ pub(super) fn execute(
 ) -> Result<String, String> {
     recheck(r, item, stop)?;
     if stop.load(Ordering::Acquire) {
-        return Err("已取消".into());
+        return Err(t("已取消", "Cancelled").into());
     }
     let id = item.target.as_str();
     match item.rule {
         Flatpak => {
-            let (scope, reference) = id.split_once(' ').ok_or("无效运行时")?;
+            let (scope, reference) = id
+                .split_once(' ')
+                .ok_or(t("无效运行时", "Invalid runtime"))?;
             r.run(
                 FLATPAK,
                 &[
@@ -342,16 +363,26 @@ pub(super) fn execute(
                 true,
             )?;
         }
-        _ => return Err("不支持此操作".into()),
+        _ => return Err(t("不支持此操作", "Unsupported operation").into()),
     }
     if list(r, item.rule)
-        .map_err(|e| format!("操作已提交，结果未确认，请重新检查：{e}"))?
+        .map_err(|e| {
+            trf!(
+                "操作已提交，结果未确认，请重新检查：{}",
+                "Operation submitted but the result is unconfirmed; check again: {}",
+                e
+            )
+        })?
         .iter()
         .any(|x| x.target == item.target)
     {
-        return Err("工具返回成功但候选仍存在，请重新检查".into());
+        return Err(t(
+            "工具返回成功但候选仍存在，请重新检查",
+            "The tool reported success but the candidate still exists; check again",
+        )
+        .into());
     }
-    Ok(format!("已处理 {id}"))
+    Ok(trf!("已处理 {}", "Processed {}", id))
 }
 pub(super) fn remove_snap(token: &str) -> Result<String, String> {
     snap_action(&Local, token)
@@ -360,21 +391,34 @@ pub(super) fn snap_action(r: &impl Runner, token: &str) -> Result<String, String
     let item = list(r, Snap)?
         .into_iter()
         .find(|x| x.version == token)
-        .ok_or("修订已变化")?;
-    let (name, rev) = item.target.split_once(' ').ok_or("无效修订")?;
+        .ok_or(t("修订已变化", "Revision changed"))?;
+    let (name, rev) = item
+        .target
+        .split_once(' ')
+        .ok_or(t("无效修订", "Invalid revision"))?;
     r.run(SNAP, &["remove", name, &format!("--revision={rev}")], true)?;
     if list(r, Snap)
-        .map_err(|e| format!("操作已提交，结果未确认，请重新检查：{e}"))?
+        .map_err(|e| {
+            trf!(
+                "操作已提交，结果未确认，请重新检查：{}",
+                "Operation submitted but the result is unconfirmed; check again: {}",
+                e
+            )
+        })?
         .iter()
         .any(|x| x.target == item.target)
     {
-        return Err("修订仍存在".into());
+        return Err(t("修订仍存在", "Revision still exists").into());
     }
-    Ok(format!("已处理 {}", item.target))
+    Ok(trf!("已处理 {}", "Processed {}", item.target))
 }
 pub(super) fn authorize(item: &Candidate) -> Result<String, String> {
     if !trusted(HELPER) {
-        return Err("未安装可信的系统助手，无法提权".into());
+        return Err(t(
+            "未安装可信的系统助手，无法提权",
+            "Trusted system helper is not installed; cannot elevate privileges",
+        )
+        .into());
     }
     Local.run(PKEXEC, &[HELPER, item.rule.info().0, &item.version], true)
 }

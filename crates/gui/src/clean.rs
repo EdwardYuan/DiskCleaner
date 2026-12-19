@@ -1,4 +1,5 @@
 use super::*;
+use diskcleaner_core::{i18n::t, trf};
 use diskcleaner_linux::{
     cleanup::{CleanupPlan, State},
     duplicates::{self, Duplicates},
@@ -31,7 +32,7 @@ impl Ui {
             .build();
         body.buffer().set_text(text);
         d.content_area().append(&scroll(&body));
-        d.add_button("关闭", gtk::ResponseType::Close);
+        d.add_button(t("关闭", "Close"), gtk::ResponseType::Close);
         d.connect_response(|d, _| d.close());
         d.present()
     }
@@ -44,7 +45,10 @@ impl Ui {
         }
         self.invalidate();
         self.cancel.set_visible(true);
-        self.status.set_text("正在对整个扫描范围查重…");
+        self.status.set_text(t(
+            "正在对整个扫描范围查重…",
+            "Checking the entire scan for duplicates…",
+        ));
         let (tx, ver, stop) = (self.tx.clone(), self.version, self.stop.clone());
         thread::spawn(move || {
             if let Some(d) = duplicates::find(&s, &stop) {
@@ -60,11 +64,10 @@ impl Ui {
                 ids.insert(s.nodes()[i].identity, g + 1);
             }
         }
-        self.note = format!(
-            "{} 组重复文件 · {} 项无法核实",
-            d.groups.len(),
-            d.unreadable
-        );
+        self.note = Note::Duplicates {
+            groups: d.groups.len(),
+            unreadable: d.unreadable,
+        };
         self.basket.ids = Arc::new(ids);
         self.basket.groups = d;
         self.basket.checked = true;
@@ -95,17 +98,20 @@ impl Ui {
         };
         if paths.is_empty() {
             self.status.set_text(if restore {
-                "本次会话没有可确认的回收记录，请查看系统回收站"
+                t(
+                    "本次会话没有可确认的回收记录，请查看系统回收站",
+                    "No confirmed recycle records in this session; check the system trash",
+                )
             } else {
-                "待清理清单为空"
+                t("待清理清单为空", "The cleanup list is empty")
             });
             return;
         }
         let d = gtk::Dialog::builder()
             .title(if restore {
-                "恢复到原位置"
+                t("恢复到原位置", "Restore to original location")
             } else {
-                "待清理清单"
+                t("待清理清单", "Cleanup list")
             })
             .modal(true)
             .transient_for(&self.win)
@@ -114,9 +120,15 @@ impl Ui {
             .build();
         let content = d.content_area();
         content.append(&gtk::Label::new(Some(if restore {
-            "选择一项恢复。遇到同名文件将取消。"
+            t(
+                "选择一项恢复。遇到同名文件将取消。",
+                "Select one item to restore. Restoration is cancelled if the path already exists.",
+            )
         } else {
-            "取消勾选可撤回。目录包含全部子项；请核对完整路径。"
+            t(
+                "取消勾选可撤回。目录包含全部子项；请核对完整路径。",
+                "Unchecking removes an item from this plan. A directory includes all children; verify the full paths.",
+            )
         })));
         let labels = gtk::StringList::new(&[]);
         let mut ids = Vec::with_capacity(paths.len());
@@ -126,7 +138,7 @@ impl Ui {
             } else if let Some(view) = &self.view {
                 let n = &view.snap.nodes()[id];
                 if n.directory {
-                    " · 整个目录".into()
+                    trf!(" · 整个目录", " · entire directory")
                 } else {
                     format!(" · {}", bytes(n.logical.into()))
                 }
@@ -186,15 +198,15 @@ impl Ui {
         });
         let list = gtk::ListView::new(Some(selection.clone()), Some(factory));
         content.append(&scroll(&list));
-        d.add_button("取消", gtk::ResponseType::Cancel);
+        d.add_button(t("取消", "Cancel"), gtk::ResponseType::Cancel);
         if !restore {
-            d.add_button("保存清单", gtk::ResponseType::Apply);
+            d.add_button(t("保存清单", "Save list"), gtk::ResponseType::Apply);
         }
         d.add_button(
             if restore {
-                "恢复选中项"
+                t("恢复选中项", "Restore selected")
             } else {
-                "预览回收"
+                t("预览回收", "Preview cleanup")
             },
             gtk::ResponseType::Accept,
         );
@@ -203,7 +215,10 @@ impl Ui {
         d.connect_response(move |d, r| {
             if matches!(r, gtk::ResponseType::Accept | gtk::ResponseType::Apply) {
                 if restore && picks.borrow().len() != 1 {
-                    d.set_title(Some("请只勾选一项再恢复"));
+                    d.set_title(Some(t(
+                        "请只勾选一项再恢复",
+                        "Select exactly one item to restore",
+                    )));
                     return;
                 }
                 let selected = std::mem::take(&mut *picks.borrow_mut());
@@ -232,14 +247,14 @@ impl Ui {
         ) {
             Ok(p) => p,
             Err(e) => {
-                self.message("无法回收", &e);
+                self.message(t("无法回收", "Cannot recycle"), &e);
                 return;
             }
         };
         let (files, logical) = plan.summary();
         let paths = plan.paths().map(|p| format!("{p:?}")).collect::<Vec<_>>();
         let d = gtk::Dialog::builder()
-            .title("确认移入系统回收站")
+            .title(t("确认移入系统回收站", "Confirm moving to system trash"))
             .modal(true)
             .transient_for(&self.win)
             .default_width(700)
@@ -250,15 +265,32 @@ impl Ui {
             .wrap_mode(gtk::WrapMode::Char)
             .build();
         let guard = if self.basket.checked {
-            "已识别的重复组必须保留独立副本。"
+            t(
+                "已识别的重复组必须保留独立副本。",
+                "Each identified duplicate group must retain an independent copy.",
+            )
         } else {
-            "当前快照未查重；如需副本保护，请取消并先查重。"
+            t(
+                "当前快照未查重；如需副本保护，请取消并先查重。",
+                "This snapshot has not been checked for duplicates; cancel and run duplicate detection if you need copy protection.",
+            )
         };
-        body.buffer().set_text(&format!("{guard}\n合并父子项后共 {} 项，包含 {files} 个文件，逻辑大小 {logical} B。目录将整体移入回收站。\n移入不等于释放空间；恢复取决于系统后端。失败不会永久删除。\n\n{}",paths.len(),paths.join("\n")));
+        body.buffer().set_text(&trf!(
+            "{}\n合并父子项后共 {} 项，包含 {} 个文件，逻辑大小 {} B。目录将整体移入回收站。\n移入不等于释放空间；恢复取决于系统后端。失败不会永久删除。\n\n{}",
+            "{}\nAfter merging parent and child entries there are {} items containing {} files, logical size {} B. Directories will be moved to trash as a whole.\nMoving to trash does not immediately free space; restoration depends on the system backend. Failures never permanently delete files.\n\n{}",
+            guard,
+            paths.len(),
+            files,
+            logical,
+            paths.join("\n")
+        ));
         d.content_area().append(&scroll(&body));
-        d.add_button("取消", gtk::ResponseType::Cancel);
-        d.add_button("确认移入回收站", gtk::ResponseType::Accept)
-            .add_css_class("destructive-action");
+        d.add_button(t("取消", "Cancel"), gtk::ResponseType::Cancel);
+        d.add_button(
+            t("确认移入回收站", "Move to trash"),
+            gtk::ResponseType::Accept,
+        )
+        .add_css_class("destructive-action");
         d.set_default_response(gtk::ResponseType::Cancel);
         let tx = self.tx.clone();
         let revision = self.basket.revision;
@@ -277,7 +309,8 @@ impl Ui {
         self.invalidate();
         self.basket.busy = true;
         self.cancel.set_visible(true);
-        self.status.set_text("正在复核并回收…");
+        self.status
+            .set_text(t("正在复核并回收…", "Validating and recycling…"));
         let (tx, c) = (self.tx.clone(), self.stop.clone());
         thread::spawn(move || recycle_plan(plan, c, tx, None));
     }
@@ -286,12 +319,12 @@ impl Ui {
             return;
         };
         self.basket.busy = true;
-        self.status.set_text("正在恢复…");
+        self.status.set_text(t("正在恢复…", "Restoring…"));
         let tx = self.tx.clone();
         thread::spawn(move || {
             let (text, done) = match r.restore() {
-                Ok(()) => (format!("已恢复 {:?}", r.original), Some(i)),
-                Err(e) => (format!("恢复失败：{e}"), None),
+                Ok(()) => (trf!("已恢复 {:?}", "Restored {:?}", r.original), Some(i)),
+                Err(e) => (trf!("恢复失败：{}", "Restore failed: {}", e), None),
             };
             emit(&tx, Event::Completed(text, vec![], done))
         });
@@ -318,14 +351,18 @@ pub(super) fn recycle_plan(
         let state = match report.state {
             State::Recycled => {
                 if identified.contains(&report.path) {
-                    "已回收".into()
+                    t("已回收", "Recycled").into()
                 } else {
-                    "已回收，无法自动定位，请从系统回收站恢复".into()
+                    t(
+                        "已回收，无法自动定位，请从系统回收站恢复",
+                        "Recycled; cannot locate automatically, restore from system trash",
+                    )
+                    .into()
                 }
             }
-            State::Skipped(e) => format!("已跳过：{e}"),
-            State::Failed(e) => format!("失败：{e}"),
-            State::NotRun => "未执行".into(),
+            State::Skipped(e) => trf!("已跳过：{}", "Skipped: {}", e),
+            State::Failed(e) => trf!("失败：{}", "Failed: {}", e),
+            State::NotRun => t("未执行", "Not run").into(),
         };
         text.push_str(&format!("{:?}  {state}\n", report.path))
     }

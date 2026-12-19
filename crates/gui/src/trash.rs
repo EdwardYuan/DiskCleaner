@@ -1,4 +1,5 @@
 //! Never infer a recycle-bin entry from its display name.
+use diskcleaner_core::i18n::t;
 use gtk4::{gio, prelude::*};
 use std::os::unix::fs::MetadataExt;
 use std::{
@@ -61,10 +62,11 @@ impl Batch {
         }
     }
     pub fn recycle(&mut self, path: &Path) -> Result<(), String> {
-        let parent = std::fs::symlink_metadata(path.parent().ok_or("无父目录")?)
-            .map_err(|e| e.to_string())?;
+        let parent =
+            std::fs::symlink_metadata(path.parent().ok_or(t("无父目录", "No parent directory"))?)
+                .map_err(|e| e.to_string())?;
         if !parent.is_dir() {
-            return Err("父目录已经变化".into());
+            return Err(t("父目录已经变化", "Parent directory changed").into());
         }
         gio::File::for_path(path)
             .trash(gio::Cancellable::NONE)
@@ -94,22 +96,37 @@ impl Batch {
 impl Receipt {
     pub fn restore(&self) -> Result<(), String> {
         if self.original.try_exists().map_err(|e| e.to_string())? || self.original.is_symlink() {
-            return Err("原路径已存在，已取消恢复，不覆盖".into());
+            return Err(t(
+                "原路径已存在，已取消恢复，不覆盖",
+                "The original path already exists; restore cancelled without overwriting",
+            )
+            .into());
         }
-        let parent = self.original.parent().ok_or("无父目录")?;
+        let parent = self
+            .original
+            .parent()
+            .ok_or(t("无父目录", "No parent directory"))?;
         if parent.canonicalize().ok().as_deref() != Some(parent)
             || std::fs::symlink_metadata(parent)
                 .ok()
                 .map(|m| (m.dev(), m.ino()))
                 != self.parent_id
         {
-            return Err("原目录不存在或已重定向".into());
+            return Err(t(
+                "原目录不存在或已重定向",
+                "The original directory does not exist or was redirected",
+            )
+            .into());
         }
         if !entries()?
             .iter()
             .any(|r| r.original == self.original && r.uri == self.uri && r.deleted == self.deleted)
         {
-            return Err("无法确认回收站条目，请手动检查".into());
+            return Err(t(
+                "无法确认回收站条目，请手动检查",
+                "Cannot confirm the trash entry; please check manually",
+            )
+            .into());
         }
         gio::File::for_uri(&self.uri)
             .move_(

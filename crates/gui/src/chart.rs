@@ -1,4 +1,5 @@
 use crate::model::{View, bytes};
+use diskcleaner_core::{i18n::t, trf};
 use gtk4::cairo::Context;
 use std::f64::consts::TAU;
 
@@ -26,7 +27,13 @@ impl Tile {
     }
     pub fn tip(&self, v: &View) -> String {
         self.id.map_or_else(
-            || format!("其他小项 · {}\n请在文件列表中查看", bytes(self.amount)),
+            || {
+                trf!(
+                    "其他小项 · {}\n请在文件列表中查看",
+                    "Other small items · {}\nSee the file list for details",
+                    bytes(self.amount)
+                )
+            },
             |i| v.info(i),
         )
     }
@@ -183,7 +190,9 @@ pub fn draw(c: &Context, v: &View, tiles: &[Tile], selected: Option<usize>) {
             c.clip();
             c.set_font_size(12.);
             c.move_to(x + 6., y + 15.);
-            let name = tile.id.map_or_else(|| "其他".into(), |i| v.name(i));
+            let name = tile
+                .id
+                .map_or_else(|| t("其他", "Other").into(), |i| v.name(i));
             let mut caption = name;
             let available = w - 12.;
             let fits = |text: &str| {

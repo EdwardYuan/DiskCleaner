@@ -1,4 +1,4 @@
-use diskcleaner_core::{Analysis, Snapshot, category};
+use diskcleaner_core::{Analysis, Snapshot, category_matches, i18n::t, trf};
 use std::{
     ffi::OsString,
     path::Path,
@@ -42,7 +42,7 @@ impl View {
                     .extension()
                     .unwrap_or_default()
                     .to_ascii_lowercase();
-                q.kind.as_ref().is_none_or(|k| k == category(&ext))
+                q.kind.as_ref().is_none_or(|k| category_matches(k, &ext))
                     && q.ext.as_ref().is_none_or(|e| *e == ext)
             },
             0,
@@ -114,13 +114,14 @@ impl View {
         } else {
             format!("{:.2}%", self.size(i) as f64 * 100. / total as f64)
         };
-        format!(
+        trf!(
+            "{}\n{} · {}{}",
             "{}\n{} · {}{}",
             self.name(i),
             bytes(self.size(i)),
             percent,
             if self.data.usage[i].incomplete {
-                " · 不完整"
+                t(" · 不完整", " · incomplete")
             } else {
                 ""
             }

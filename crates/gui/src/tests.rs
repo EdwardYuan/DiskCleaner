@@ -87,7 +87,36 @@ fn gtk_flow() {
         .flags(gio::ApplicationFlags::NON_UNIQUE)
         .build();
     app.register(None::<&gio::Cancellable>).unwrap();
+    let expected_lang = i18n::detect_from_env();
+    let expected_dark = settings::system_prefers_dark();
     let ui = setup(&app);
+    let settings = gtk::Settings::default().unwrap();
+    assert_eq!(
+        settings.is_gtk_application_prefer_dark_theme(),
+        expected_dark
+    );
+    let theme_combo = ui.borrow().theme_combo.clone();
+    let add = ui.borrow().add.clone();
+    let lang_combo = ui.borrow().lang_combo.clone();
+    let kind_combo = ui.borrow().kind.clone();
+    assert_eq!(i18n::language(), expected_lang);
+    theme_combo.set_active(Some(1));
+    assert!(!settings.is_gtk_application_prefer_dark_theme());
+    theme_combo.set_active(Some(2));
+    assert!(settings.is_gtk_application_prefer_dark_theme());
+    theme_combo.set_active(Some(0));
+    assert_eq!(
+        settings.is_gtk_application_prefer_dark_theme(),
+        expected_dark
+    );
+    lang_combo.set_active(Some(1));
+    assert_eq!(i18n::language(), Lang::En);
+    assert_eq!(add.label().as_deref(), Some("＋  Add folder"));
+    assert_eq!(kind_combo.active_text().as_deref(), Some("All categories"));
+    lang_combo.set_active(Some(0));
+    assert_eq!(i18n::language(), Lang::Zh);
+    assert_eq!(add.label().as_deref(), Some("＋  添加目录"));
+    assert_eq!(kind_combo.active_text().as_deref(), Some("全部类别"));
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     ui.borrow_mut().scan(root.clone());
     until(|| !ui.borrow().tiles.is_empty());
@@ -135,7 +164,7 @@ fn gtk_flow() {
         v.q.scope == 0 && v.q.logical && v.q.kind.is_none()
     });
     ui.borrow_mut()
-        .handle(Event::Done(ver, Err("stale".into()), String::new()));
+        .handle(Event::Done(ver, Err("stale".into()), false, 0, 0));
     assert_eq!(ui.borrow().view.as_ref().unwrap().data.total, expected);
     ui.borrow_mut().scan(root);
     ui.borrow_mut().handle(Event::Cancel);
@@ -166,7 +195,8 @@ fn gtk_flow() {
     });
     assert_eq!(ui.borrow().basket.groups.groups[0].len(), 160);
     let ver = ui.borrow().version;
-    ui.borrow_mut().handle(Event::Action(ver, "加入待清理", id));
+    ui.borrow_mut()
+        .handle(Event::Action(ver, RowAction::AddCleanup, id));
     assert_eq!(ui.borrow().basket.selected.len(), 1);
     ui.borrow().review(false);
     let dialog = |title: &str| {

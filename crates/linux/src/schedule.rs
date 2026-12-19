@@ -6,7 +6,7 @@ use crate::{
     mounts,
     special::{self, Prepared, Rule},
 };
-use diskcleaner_core::ScanRequest;
+use diskcleaner_core::{ScanRequest, i18n::t as tt, trf};
 use serde_json::{Value, json};
 use std::{
     fs::{self, File, OpenOptions},
@@ -27,14 +27,14 @@ const CONFIG: &str = "daily.json";
 fn stamp(path: &Path) -> Result<Value> {
     let m = path.symlink_metadata()?;
     if !m.is_dir() || path.canonicalize()? != path {
-        return Err("目标目录已变更".into());
+        return Err(tt("目标目录已变更", "Target directory changed").into());
     }
     let table = mounts()?;
     let mount = table
         .iter()
         .filter(|v| path.starts_with(&v.path))
         .max_by_key(|v| v.path.as_os_str().len())
-        .ok_or("无挂载信息")?;
+        .ok_or(tt("无挂载信息", "No mount information"))?;
     Ok(json!([
         path.as_os_str().as_bytes(),
         m.dev(),
@@ -48,7 +48,7 @@ fn thumbnail_dir() -> Result<PathBuf> {
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
-        .ok_or("未知缓存目录")?;
+        .ok_or(tt("未知缓存目录", "Unknown cache directory"))?;
     Ok(dir.join("thumbnails"))
 }
 fn unit_dir() -> Result<PathBuf> {
@@ -56,17 +56,19 @@ fn unit_dir() -> Result<PathBuf> {
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-        .ok_or("未知配置目录")?;
+        .ok_or(tt("未知配置目录", "Unknown configuration directory"))?;
     Ok(config.join("systemd/user"))
 }
 fn clock(s: &str) -> Result<i64> {
-    let (h, m) = s.split_once(':').ok_or("请使用 HH:MM UTC")?;
+    let (h, m) = s
+        .split_once(':')
+        .ok_or(tt("请使用 HH:MM UTC", "Use HH:MM UTC"))?;
     if h.len() != 2 || m.len() != 2 || !h.bytes().chain(m.bytes()).all(|b| b.is_ascii_digit()) {
-        return Err("无效时间".into());
+        return Err(tt("无效时间", "Invalid time").into());
     }
     let (h, m) = (h.parse::<i64>()?, m.parse::<i64>()?);
     if h >= 24 || m >= 60 {
-        return Err("无效时间".into());
+        return Err(tt("无效时间", "Invalid time").into());
     }
     Ok(h * 3600 + m * 60)
 }
@@ -88,8 +90,9 @@ fn systemctl(args: &[&str]) -> Result<()> {
         .args(args)
         .output()?;
     if !out.status.success() {
-        return Err(format!(
+        return Err(trf!(
             "systemd 用户服务不可用：{}",
+            "systemd user service is unavailable: {}",
             String::from_utf8_lossy(&out.stderr)
         )
         .into());
@@ -98,9 +101,15 @@ fn systemctl(args: &[&str]) -> Result<()> {
 }
 fn units(cli: &Path, at: &str) -> Result<(String, String)> {
     clock(at)?;
-    let path = cli.to_str().ok_or("程序路径需要 UTF-8")?;
+    let path = cli
+        .to_str()
+        .ok_or(tt("程序路径需要 UTF-8", "Program path must be valid UTF-8"))?;
     if !cli.is_absolute() || path.contains(['\n', '\r', '"', '\\', '%', '$']) {
-        return Err("程序路径含不支持的字符".into());
+        return Err(tt(
+            "程序路径含不支持的字符",
+            "Program path contains unsupported characters",
+        )
+        .into());
     }
     Ok((
         format!(
@@ -113,7 +122,12 @@ fn units(cli: &Path, at: &str) -> Result<(String, String)> {
 }
 fn check_owned(p: &Path) -> Result<()> {
     if p.is_symlink() || p.try_exists()? && !fs::read_to_string(p)?.starts_with(HEADER) {
-        return Err(format!("不覆盖非本应用单元 {p:?}").into());
+        return Err(trf!(
+            "不覆盖非本应用单元 {:?}",
+            "Refusing to overwrite a unit not owned by DiskCleaner: {:?}",
+            p
+        )
+        .into());
     }
     Ok(())
 }
@@ -129,11 +143,15 @@ fn config(root: &Path, at: &str, allow: bool) -> Result<Value> {
     let grant = if allow {
         let path = thumbnail_dir()?;
         if !path.starts_with(&root) {
-            return Err("缩略图目录不在扫描范围内".into());
+            return Err(tt(
+                "缩略图目录不在扫描范围内",
+                "Thumbnail directory is outside the scan scope",
+            )
+            .into());
         }
         let cache = stamp(&path)?;
         if cache[3] != stamp(&root)?[3] {
-            return Err("不跨挂载点授权".into());
+            return Err(tt("不跨挂载点授权", "Authorization cannot span mount points").into());
         }
         json!({"rule":Rule::Thumbnail.info().0,"cache":cache})
     } else {
@@ -156,13 +174,17 @@ fn install(
     let cli = cli.canonicalize()?;
     let m = cli.metadata()?;
     if !m.is_file() || m.mode() & 0o111 == 0 {
-        return Err("CLI 不可执行".into());
+        return Err(tt("CLI 不可执行", "CLI is not executable").into());
     }
     let (service, timer) = units(&cli, at)?;
     let cfg = config(root, at, allow)?;
     let dir = state_dir()?;
     if root.canonicalize()?.starts_with(&dir) {
-        return Err("不能将历史目录用作定时扫描目标".into());
+        return Err(tt(
+            "不能将历史目录用作定时扫描目标",
+            "The history directory cannot be used as a scheduled scan target",
+        )
+        .into());
     }
     let base = unit_dir()?;
     fs::create_dir_all(&base)?;
@@ -201,7 +223,7 @@ fn load(dir: &Path) -> Result<Value> {
     let p = dir.join(CONFIG);
     let m = p.symlink_metadata()?;
     if !m.is_file() || m.mode() & 0o077 != 0 || m.uid() != rustix::process::geteuid().as_raw() {
-        return Err("无有效定时授权".into());
+        return Err(tt("无有效定时授权", "No valid schedule authorization").into());
     }
     Ok(serde_json::from_slice(&fs::read(p)?)?)
 }
@@ -212,25 +234,37 @@ fn root(cfg: &Value) -> Result<PathBuf> {
 pub fn status() -> Result<String> {
     let dir = state_dir()?;
     if !dir.join(CONFIG).try_exists()? {
-        return Ok("未授权定时任务".into());
+        return Ok(tt("未授权定时任务", "No scheduled task is authorized").into());
     }
     let cfg = load(&dir)?;
-    Ok(format!(
+    Ok(trf!(
         "每日 {} UTC · {:?} · {}",
+        "Daily {} UTC · {:?} · {}",
         cfg["utc"],
         root(&cfg)?,
         if cfg["grant"].is_null() {
-            "仅扫描"
+            tt("仅扫描", "scan only")
         } else {
-            "已配置过期缩略图回收"
+            tt(
+                "已配置过期缩略图回收",
+                "expired thumbnail recycling enabled",
+            )
         }
     ))
 }
 fn window(cfg: &Value, t: i64) -> Result<i64> {
-    let start = clock(cfg["utc"].as_str().ok_or("无效计划")?)?;
+    let start = clock(
+        cfg["utc"]
+            .as_str()
+            .ok_or(tt("无效计划", "Invalid schedule"))?,
+    )?;
     let t = t - start;
     if !(0..900).contains(&t.rem_euclid(86400)) {
-        return Err("已超过 15 分钟执行窗口".into());
+        return Err(tt(
+            "已超过 15 分钟执行窗口",
+            "The 15-minute execution window has passed",
+        )
+        .into());
     }
     Ok(t.div_euclid(86400))
 }
@@ -240,7 +274,11 @@ fn validate(dir: &Path, cfg: &Value, t: i64, day: i64) -> Result<()> {
         || window(cfg, t)? != day
         || cfg["root"] != stamp(&root(cfg)?)?
     {
-        return Err("授权、挂载或时间窗口发生变化".into());
+        return Err(tt(
+            "授权、挂载或时间窗口发生变化",
+            "Authorization, mount, or execution window changed",
+        )
+        .into());
     }
     Ok(())
 }
@@ -251,7 +289,11 @@ fn allowed(dir: &Path, cfg: &Value, t: i64, day: i64, cache: &Path) -> Result<()
         || !cache.starts_with(root(cfg)?)
         || cfg["grant"]["cache"][3] != cfg["root"][3]
     {
-        return Err("未授权此版本或此缓存范围".into());
+        return Err(tt(
+            "未授权此版本或此缓存范围",
+            "This version or cache scope is not authorized",
+        )
+        .into());
     }
     Ok(())
 }
@@ -265,7 +307,7 @@ fn claim(dir: &Path, day: i64) -> Result<File> {
     lock.try_lock()?;
     let last = dir.join("last-run");
     if last.try_exists()? && fs::read_to_string(&last)?.parse::<i64>()? >= day {
-        return Err("该窗口已触发".into());
+        return Err(tt("该窗口已触发", "This window has already run").into());
     }
     write(&last, &day.to_string())?;
     Ok(lock)
@@ -274,17 +316,21 @@ fn clean(dir: &Path, cfg: &Value, day: i64, c: &AtomicBool) -> Result<String> {
     let base = thumbnail_dir()?;
     allowed(dir, cfg, now(), day, &base)?;
     let Some(item) = special::scheduled_thumbnails(&base, c).map_err(std::io::Error::other)? else {
-        return Ok("无到期缩略图".into());
+        return Ok(tt("无到期缩略图", "No expired thumbnails found").into());
     };
     let Prepared::Files(plan) = special::execute(item, &[], c).map_err(std::io::Error::other)?
     else {
-        return Err("不允许外部工具清理".into());
+        return Err(tt(
+            "不允许外部工具清理",
+            "External tools are not allowed for cleanup",
+        )
+        .into());
     };
     let mut revoked = false;
     let reports = plan.execute(c, |path| {
         if revoked || !path.starts_with(&base) || allowed(dir, cfg, now(), day, &base).is_err() {
             revoked = true;
-            return Err("授权已失效".into());
+            return Err(tt("授权已失效", "Authorization is no longer valid").into());
         }
         let out = Command::new("/usr/bin/gio")
             .arg("trash")
@@ -302,8 +348,10 @@ fn clean(dir: &Path, cfg: &Value, day: i64, c: &AtomicBool) -> Result<String> {
         .iter()
         .filter(|r| r.state == State::Recycled)
         .count();
-    Ok(format!(
-        "缩略图已回收 {count}/{}；未完成项：{:?}",
+    Ok(trf!(
+        "缩略图已回收 {}/{}；未完成项：{:?}",
+        "Thumbnails recycled {}/{}; unfinished items: {:?}",
+        count,
         reports.len(),
         reports
             .iter()
@@ -330,10 +378,15 @@ pub fn run() -> Result<PathBuf> {
     let stop = AtomicBool::new(false);
     let out = Scanner::default().scan(req.clone(), &stop, |_| {});
     let mut ctx = crate::history::Context::capture(&req, &out);
-    let snap = out.snapshot.ok_or("定时扫描失败")?;
-    let data = snap.analyze(None, |_| true, 0, &stop).ok_or("统计失败")?;
+    let snap = out
+        .snapshot
+        .ok_or(tt("定时扫描失败", "Scheduled scan failed"))?;
+    let data = snap
+        .analyze(None, |_| true, 0, &stop)
+        .ok_or(tt("统计失败", "Analysis failed"))?;
     if !cfg["grant"].is_null() && ctx.complete {
-        ctx.result = clean(&dir, &cfg, day, &stop).unwrap_or_else(|e| format!("未完成清理：{e}"))
+        ctx.result = clean(&dir, &cfg, day, &stop)
+            .unwrap_or_else(|e| trf!("未完成清理：{}", "Cleanup incomplete: {}", e))
     }
     let id = store.save(&snap, &data, &ctx)?;
     let file = dir.join(format!("daily-{}-{id}.json", ctx.timestamp));

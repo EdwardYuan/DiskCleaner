@@ -91,6 +91,26 @@ pub fn category(ext: &std::ffi::OsStr) -> &'static str {
         _ => "未知",
     }
 }
+pub fn category_en(ext: &std::ffi::OsStr) -> &'static str {
+    match ext.as_encoded_bytes() {
+        b"mp4" | b"mkv" | b"avi" | b"mov" | b"webm" => "Video",
+        b"wav" | b"mp3" | b"ogg" | b"flac" => "Audio",
+        b"png" | b"jpg" | b"jpeg" | b"gif" | b"webp" => "Image",
+        b"pdf" | b"docx" | b"txt" | b"md" | b"csv" => "Document",
+        b"zip" | b"gz" | b"xz" | b"tar" | b"7z" => "Archive",
+        _ => "Unknown",
+    }
+}
+pub fn category_label(ext: &std::ffi::OsStr) -> &'static str {
+    if crate::i18n::is_zh() {
+        category(ext)
+    } else {
+        category_en(ext)
+    }
+}
+pub fn category_matches(kind: &str, ext: &std::ffi::OsStr) -> bool {
+    kind == category(ext) || kind.eq_ignore_ascii_case(category_en(ext))
+}
 
 impl Snapshot {
     /// Accept only parent-before-child nodes; each index is local to this snapshot.
