@@ -1,6 +1,6 @@
 use super::*;
 use diskcleaner_core::{i18n::t, trf};
-use diskcleaner_linux::special::{self, Candidate, Inventory, Prepared, Rule};
+use diskcleaner_linux::special::{self, Candidate, Category, Inventory, Prepared, Rule};
 
 impl Ui {
     pub(super) fn inspect_special(&mut self) {
@@ -40,9 +40,9 @@ impl Ui {
             .default_width(780)
             .default_height(560)
             .build();
-        let rows = gtk::Box::new(Vertical, 12);
+        let column = gtk::Box::new(Vertical, 12);
         for edge in ["margin-top", "margin-bottom", "margin-start", "margin-end"] {
-            rows.set_property(edge, 14)
+            column.set_property(edge, 14)
         }
         let title = label(&trf!(
             "{} 个候选 · 每次仅处理一个目标",
@@ -50,93 +50,110 @@ impl Ui {
             inventory.candidates.len()
         ));
         title.add_css_class("title-2");
-        rows.append(&title);
-        let mut last_category = None;
+        column.append(&title);
+
+        // Group candidates into ordered, per-category tab pages.
+        let mut pages: Vec<(Category, Vec<Candidate>)> = Vec::new();
         for item in inventory.candidates {
             let category = item.rule().category();
-            if last_category != Some(category) {
-                let header = label(category.label());
-                header.add_css_class("title-4");
-                rows.append(&header);
-                last_category = Some(category);
+            match pages.last_mut() {
+                Some((last, items)) if *last == category => items.push(item),
+                _ => pages.push((category, vec![item])),
             }
-            let line = gtk::Box::new(Horizontal, 12);
-            let description = gtk::Label::new(Some(&item.describe()));
-            description.set_xalign(0.);
-            description.set_hexpand(true);
-            description.set_wrap(true);
-            description.set_wrap_mode(gtk::pango::WrapMode::Char);
-            description.set_selectable(true);
-            line.append(&description);
-            if item.actionable() {
-                let tx = self.tx.clone();
-                let parent = dialog.downgrade();
-                let revision = self.basket.revision;
-                let b = button(t("预览", "Preview"), move || {
-                    let Some(owner) = parent.upgrade() else {
-                        return;
-                    };
-                    let warning = if item.rule() == Rule::Volume {
-                        t(
-                            "此卷可能含有唯一数据，确认移除这个卷？",
-                            "This volume may contain unique data. Remove this volume?",
-                        )
-                    } else {
-                        t("确认处理以下目标？", "Process the following target?")
-                    };
-                    let confirm = gtk::Dialog::builder()
-                        .transient_for(&owner)
-                        .modal(true)
-                        .title(warning)
-                        .default_width(680)
-                        .default_height(390)
-                        .build();
-                    let preview = gtk::TextView::builder()
-                        .editable(false)
-                        .wrap_mode(gtk::WrapMode::Char)
-                        .build();
-                    let mut text = trf!(
-                        "{}\n\n执行前将重新核对目标。回收不等于立即释放空间；不可恢复的操作无法撤销。\n",
-                        "{}\n\nThe target will be revalidated before execution. Recycling does not immediately free space; irreversible operations cannot be undone.\n",
-                        item.describe()
-                    );
-                    for path in item.paths() {
-                        use std::fmt::Write;
-                        let _ = writeln!(text, "{path:?}");
-                    }
-                    preview.buffer().set_text(&text);
-                    confirm.content_area().append(&scroll(&preview));
-                    confirm.add_button(t("取消", "Cancel"), gtk::ResponseType::Cancel);
-                    confirm
-                        .add_button(t("确认处理", "Confirm"), gtk::ResponseType::Accept)
-                        .add_css_class("destructive-action");
-                    confirm.set_default_response(gtk::ResponseType::Cancel);
-                    let tx = tx.clone();
-                    let item = item.clone();
-                    confirm.connect_response(move |d, r| {
-                        d.close();
-                        if r == gtk::ResponseType::Accept {
-                            owner.close();
-                            emit(&tx, Event::SpecialRun(revision, item.clone()))
-                        }
-                    });
-                    confirm.present()
-                });
-                b.set_valign(gtk::Align::Center);
-                line.append(&b);
-            }
-            rows.append(&line);
-            rows.append(&gtk::Separator::new(Horizontal));
         }
+
+        let notebook = gtk::Notebook::builder()
+            .vexpand(true)
+            .hexpand(true)
+            .build();
+        for (category, items) in pages {
+            let page = gtk::Box::new(Vertical, 12);
+            for edge in ["margin-top", "margin-bottom", "margin-start", "margin-end"] {
+                page.set_property(edge, 12)
+            }
+            for item in items {
+                let line = gtk::Box::new(Horizontal, 12);
+                let description = gtk::Label::new(Some(&item.describe()));
+                description.set_xalign(0.);
+                description.set_hexpand(true);
+                description.set_wrap(true);
+                description.set_wrap_mode(gtk::pango::WrapMode::Char);
+                description.set_selectable(true);
+                line.append(&description);
+                if item.actionable() {
+                    let tx = self.tx.clone();
+                    let parent = dialog.downgrade();
+                    let revision = self.basket.revision;
+                    let b = button(t("预览", "Preview"), move || {
+                        let Some(owner) = parent.upgrade() else {
+                            return;
+                        };
+                        let warning = if item.rule() == Rule::Volume {
+                            t(
+                                "此卷可能含有唯一数据，确认移除这个卷？",
+                                "This volume may contain unique data. Remove this volume?",
+                            )
+                        } else {
+                            t("确认处理以下目标？", "Process the following target?")
+                        };
+                        let confirm = gtk::Dialog::builder()
+                            .transient_for(&owner)
+                            .modal(true)
+                            .title(warning)
+                            .default_width(680)
+                            .default_height(390)
+                            .build();
+                        let preview = gtk::TextView::builder()
+                            .editable(false)
+                            .wrap_mode(gtk::WrapMode::Char)
+                            .build();
+                        let mut text = trf!(
+                            "{}\n\n执行前将重新核对目标。回收不等于立即释放空间；不可恢复的操作无法撤销。\n",
+                            "{}\n\nThe target will be revalidated before execution. Recycling does not immediately free space; irreversible operations cannot be undone.\n",
+                            item.describe()
+                        );
+                        for path in item.paths() {
+                            use std::fmt::Write;
+                            let _ = writeln!(text, "{path:?}");
+                        }
+                        preview.buffer().set_text(&text);
+                        confirm.content_area().append(&scroll(&preview));
+                        confirm.add_button(t("取消", "Cancel"), gtk::ResponseType::Cancel);
+                        confirm
+                            .add_button(t("确认处理", "Confirm"), gtk::ResponseType::Accept)
+                            .add_css_class("destructive-action");
+                        confirm.set_default_response(gtk::ResponseType::Cancel);
+                        let tx = tx.clone();
+                        let item = item.clone();
+                        confirm.connect_response(move |d, r| {
+                            d.close();
+                            if r == gtk::ResponseType::Accept {
+                                owner.close();
+                                emit(&tx, Event::SpecialRun(revision, item.clone()))
+                            }
+                        });
+                        confirm.present()
+                    });
+                    b.set_valign(gtk::Align::Center);
+                    line.append(&b);
+                }
+                page.append(&line);
+                page.append(&gtk::Separator::new(Horizontal));
+            }
+            let tab = gtk::Label::new(Some(category.label()));
+            notebook.append_page(&scroll(&page), Some(&tab));
+        }
+        column.append(&notebook);
+
         for note in inventory.notes {
             let detail = gtk::Label::new(Some(&note));
             detail.set_xalign(0.);
             detail.set_wrap(true);
             detail.set_wrap_mode(gtk::pango::WrapMode::Char);
             detail.add_css_class("dim-label");
-            rows.append(&detail);
+            column.append(&detail);
         }
-        dialog.content_area().append(&scroll(&rows));
+        dialog.content_area().append(&column);
         dialog.add_button(t("关闭", "Close"), gtk::ResponseType::Close);
         dialog.connect_response(|d, _| d.close());
         dialog.present();
