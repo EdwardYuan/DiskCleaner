@@ -35,7 +35,13 @@ fn main() -> ExitCode {
                 return ExitCode::from(130);
             }
             println!("专项检查：{} 个候选（只读）", inventory.candidates.len());
+            let mut last_category = None;
             for item in inventory.candidates {
+                let category = item.rule().category();
+                if last_category != Some(category) {
+                    println!("\n== {} ==", category.label());
+                    last_category = Some(category);
+                }
                 println!(
                     "{} {}\n{}",
                     item.rule().info().0,

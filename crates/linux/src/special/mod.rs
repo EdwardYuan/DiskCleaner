@@ -156,6 +156,45 @@ impl Rule {
             ),
         }
     }
+    /// Human-facing grouping, shown as a section header in the cleanup list.
+    pub fn category(self) -> Category {
+        match self {
+            Thumbnail | Firefox | Chromium | Pip | Npm => Category::ApplicationCache,
+            Build | Dependency => Category::ProjectCache,
+            Font => Category::SystemCache,
+            Apt => Category::AptCache,
+            Journal => Category::SystemLog,
+            Snap | Flatpak => Category::Packages,
+            Builder => Category::DockerCache,
+            Container | Image | Volume => Category::DockerUnused,
+        }
+    }
+}
+/// Groups rules into intuitive sections; variant order is the display order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Category {
+    ApplicationCache,
+    ProjectCache,
+    SystemCache,
+    AptCache,
+    SystemLog,
+    Packages,
+    DockerCache,
+    DockerUnused,
+}
+impl Category {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ApplicationCache => t("应用缓存", "Application cache"),
+            Self::ProjectCache => t("项目缓存", "Project cache"),
+            Self::SystemCache => t("系统缓存", "System cache"),
+            Self::AptCache => t("APT 缓存", "APT cache"),
+            Self::SystemLog => t("系统日志", "System logs"),
+            Self::Packages => t("软件包", "Packages"),
+            Self::DockerCache => t("Docker 缓存", "Docker cache"),
+            Self::DockerUnused => t("Docker 废弃数据", "Docker unused data"),
+        }
+    }
 }
 #[derive(Debug, Clone, Eq, PartialEq)]
 enum Action {
@@ -229,8 +268,9 @@ pub struct Inventory {
 }
 impl Inventory {
     fn normalize(&mut self) {
-        self.candidates
-            .sort_by(|a, b| (a.rule, &a.target).cmp(&(b.rule, &b.target)));
+        self.candidates.sort_by(|a, b| {
+            (a.rule.category(), a.rule, &a.target).cmp(&(b.rule.category(), b.rule, &b.target))
+        });
         self.candidates.dedup();
         self.notes.sort();
         self.notes.dedup();

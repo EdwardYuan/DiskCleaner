@@ -51,7 +51,15 @@ impl Ui {
         ));
         title.add_css_class("title-2");
         rows.append(&title);
+        let mut last_category = None;
         for item in inventory.candidates {
+            let category = item.rule().category();
+            if last_category != Some(category) {
+                let header = label(category.label());
+                header.add_css_class("title-4");
+                rows.append(&header);
+                last_category = Some(category);
+            }
             let line = gtk::Box::new(Horizontal, 12);
             let description = gtk::Label::new(Some(&item.describe()));
             description.set_xalign(0.);
