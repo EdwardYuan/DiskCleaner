@@ -342,7 +342,7 @@ pub(super) fn discover(protected: &[PathBuf], stop: &AtomicBool, out: &mut Inven
         return;
     };
     if let Err(e) = fs::read_dir(&root) {
-        out.notes.push(format!("{}: {e}", GoMod.info().0));
+        out.notes.push(Note::rule(GoMod, e.to_string()));
         return;
     }
     discover_at(&root, protected, stop, out);

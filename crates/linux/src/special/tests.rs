@@ -139,7 +139,10 @@ fn flatpak_sandbox_reports_host_only_scopes_as_unavailable() {
     for rule in [Snap, Flatpak] {
         assert!(result.candidates.iter().all(|c| c.rule != rule));
         assert!(
-            result.notes.iter().any(|n| n.starts_with(rule.info().0)),
+            result
+                .notes
+                .iter()
+                .any(|n| n.rule == Some(rule) && n.text.contains("Flatpak")),
             "missing note for {rule:?}"
         );
     }

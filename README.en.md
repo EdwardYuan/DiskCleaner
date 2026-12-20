@@ -75,8 +75,10 @@ Optional directories are used only to identify project build outputs and depende
 | Browsers | Recognizes only specific cache files in standard Firefox, Chromium, and Chrome profiles. Skips when a browser is running. |
 | Projects | target, build, dist, and node_modules are listed only, not automatically cleaned. |
 | Docker | Accesses only the local default socket. Exited containers, dangling images, unreferenced local volumes, and default Buildx reclaimable cache are confirmed individually by ID or name. Volumes may contain the only copy. |
-| Flatpak | Own "Flatpak runtimes" tab: queries unused user and system runtimes of libflatpak via optional system Python GI and gir1.2-flatpak-1.0; check runtimes, choose "Add to cleanup list", then "Clean" and confirm to uninstall by exact reference without deleting application data. |
+| Flatpak | Own "Flatpak runtimes" tab (always shown, with the reason inside when the tool or Python GI is missing): queries unused user and system runtimes of libflatpak via optional system Python GI and gir1.2-flatpak-1.0; check runtimes, choose "Add to cleanup list", then "Clean" and confirm to uninstall by exact reference without deleting application data. |
 | System helper | Handles only deb packages in the APT download directory, disabled Snap revisions, generated Fontconfig indexes, and persistent system archive logs at least 30 days old. System operations are irreversible. |
+
+Unused Flatpak runtime cleanup needs the host Flatpak CLI (`/usr/bin/flatpak`) and the system Python Flatpak GI bindings; on Debian/Ubuntu install `gir1.2-flatpak-1.0` (`sudo apt install gir1.2-flatpak-1.0`). When either is missing or its path is not trusted, the "Flatpak runtimes" tab shows the exact reason; after installing, click "Linux-specific cleanup" again to list runtimes. The Flatpak bundle cannot run this cleanup inside its sandbox (see below).
 
 The system helper is an optional component. Development builds do not install or elevate automatically; only after the app detects a helper owned by root and not writable by regular users can it request single-use authorization via pkexec. Do not start the GUI as root. Administrators may deploy it on demand after reviewing the code:
 

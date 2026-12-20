@@ -295,12 +295,12 @@ pub(super) fn discover(r: &impl Runner, stop: &AtomicBool, sandbox: bool, out: &
             return;
         }
         if let Some(reason) = sandbox_block(rule, sandbox) {
-            out.notes.push(format!("{}: {reason}", rule.info().0));
+            out.notes.push(Note::rule(rule, reason));
             continue;
         }
         match list(r, rule) {
             Ok(items) => out.candidates.extend(items),
-            Err(e) => out.notes.push(format!("{}: {e}", rule.info().0)),
+            Err(e) => out.notes.push(Note::rule(rule, e)),
         }
     }
 }

@@ -155,13 +155,10 @@ pub(super) fn discover(
         .map(PathBuf::from)
         .filter(|h| h.is_absolute())
     else {
-        out.notes.push(
-            t(
-                "无法识别用户目录",
-                "Cannot identify the user home directory",
-            )
-            .into(),
-        );
+        out.notes.push(Note::general(t(
+            "无法识别用户目录",
+            "Cannot identify the user home directory",
+        )));
         return;
     };
     let cache = std::env::var_os("XDG_CACHE_HOME")
@@ -192,7 +189,7 @@ pub(super) fn discover(
         match select(rule, &base, browser, time, protected, stop) {
             Ok(Some(s)) => out.candidates.push(s.item),
             Ok(None) => {}
-            Err(e) => out.notes.push(format!("{base:?}: {e}")),
+            Err(e) => out.notes.push(Note::rule(rule, format!("{base:?}: {e}"))),
         }
     }
     if let Some(root) = project {

@@ -314,7 +314,28 @@ impl Candidate {
 #[derive(Default)]
 pub struct Inventory {
     pub candidates: Vec<Candidate>,
-    pub notes: Vec<String>,
+    pub notes: Vec<Note>,
+}
+/// Diagnostic for discovery. Rule-scoped notes belong to the tab of that rule's
+/// category; notes without a rule stay in the general tab.
+#[derive(Debug, Clone, Eq, PartialEq, Ord, PartialOrd)]
+pub struct Note {
+    pub rule: Option<Rule>,
+    pub text: String,
+}
+impl Note {
+    pub fn rule(rule: Rule, text: impl Into<String>) -> Self {
+        Self {
+            rule: Some(rule),
+            text: text.into(),
+        }
+    }
+    pub fn general(text: impl Into<String>) -> Self {
+        Self {
+            rule: None,
+            text: text.into(),
+        }
+    }
 }
 impl Inventory {
     fn normalize(&mut self) {
@@ -351,13 +372,13 @@ fn discover_with(
             return Inventory::default();
         }
         if let Some(reason) = sandbox_block(rule, sandbox) {
-            result.notes.push(format!("{}: {reason}", rule.info().0));
+            result.notes.push(Note::rule(rule, reason));
             continue;
         }
         match system::inspect(rule, time, protected) {
             Ok(Some(item)) => result.candidates.push(item),
             Ok(None) => {}
-            Err(e) => result.notes.push(format!("{}: {e}", rule.info().0)),
+            Err(e) => result.notes.push(Note::rule(rule, e)),
         }
     }
     commands::discover(&commands::Local, stop, sandbox, &mut result);
@@ -365,11 +386,11 @@ fn discover_with(
         && result.candidates.iter().any(|i| i.action == Action::Admin)
         && !commands::trusted(HELPER)
     {
-        result.notes.push(trf!(
+        result.notes.push(Note::general(trf!(
             "管理员操作仅预览：未安装可信助手 {}",
             "Administrator actions are preview only: trusted helper {} is not installed",
             HELPER
-        ));
+        )));
     }
     result.normalize();
     result

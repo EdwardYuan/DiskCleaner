@@ -50,7 +50,10 @@ fn main() -> ExitCode {
                 )
             }
             for note in inventory.notes {
-                eprintln!("{note}")
+                match note.rule {
+                    Some(rule) => eprintln!("{}: {}", rule.info().0, note.text),
+                    None => eprintln!("{}", note.text),
+                }
             }
             ExitCode::SUCCESS
         }

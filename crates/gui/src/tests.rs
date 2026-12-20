@@ -219,7 +219,9 @@ fn gtk_flow() {
     assert!(ui.borrow().view.is_none());
     let inventory = diskcleaner_linux::special::Inventory {
         candidates: vec![],
-        notes: vec!["测试：工具不可用".into()],
+        notes: vec![diskcleaner_linux::special::Note::general(
+            "测试：工具不可用",
+        )],
     };
     ui.borrow().show_special(inventory);
     until(|| dialog("Linux 专项清理").is_some());

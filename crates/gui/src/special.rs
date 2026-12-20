@@ -1,6 +1,7 @@
 use super::*;
 use diskcleaner_core::{i18n::t, trf};
 use diskcleaner_linux::special::{self, Candidate, Category, Inventory, Prepared, Rule};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 impl Ui {
@@ -53,26 +54,43 @@ impl Ui {
         title.add_css_class("title-2");
         column.append(&title);
 
-        // Group candidates into ordered, per-category tab pages.
-        let mut pages: Vec<(Category, Vec<Candidate>)> = Vec::new();
+        // Group candidates and rule-scoped notes into ordered, per-category tabs.
+        let mut candidates: BTreeMap<Category, Vec<Candidate>> = BTreeMap::new();
         for item in inventory.candidates {
             let category = item.rule().category();
-            match pages.last_mut() {
-                Some((last, items)) if *last == category => items.push(item),
-                _ => pages.push((category, vec![item])),
+            candidates.entry(category).or_default().push(item);
+        }
+        let mut notes: BTreeMap<Category, Vec<String>> = BTreeMap::new();
+        let mut general_notes = Vec::new();
+        for note in inventory.notes {
+            match note.rule {
+                Some(rule) => notes.entry(rule.category()).or_default().push(note.text),
+                None => general_notes.push(note.text),
             }
         }
+        // Flatpak always keeps its own tab so an empty or unavailable result is
+        // visible there instead of disappearing from the dialog.
+        let mut categories: BTreeSet<Category> =
+            candidates.keys().chain(notes.keys()).copied().collect();
+        categories.insert(Category::Flatpak);
 
         let notebook = gtk::Notebook::builder().vexpand(true).hexpand(true).build();
-        for (category, items) in pages {
+        for category in categories {
             let tab = gtk::Label::new(Some(category.label()));
+            let items = candidates.remove(&category).unwrap_or_default();
+            let category_notes = notes.remove(&category).unwrap_or_default();
             let batch = match category {
                 Category::GoMod => Some(Batch::GoMod),
                 Category::Flatpak => Some(Batch::Flatpak),
                 _ => None,
             };
-            if let Some(batch) = batch {
+            if let Some(batch) = batch
+                && !items.is_empty()
+            {
                 let page = batch_page(&dialog, self.tx.clone(), self.basket.revision, batch, items);
+                for note in category_notes {
+                    page.append(&note_label(&note));
+                }
                 notebook.append_page(&page, Some(&tab));
                 continue;
             }
@@ -148,21 +166,24 @@ impl Ui {
                 page.append(&line);
                 page.append(&gtk::Separator::new(Horizontal));
             }
+            for note in category_notes {
+                page.append(&note_label(&note));
+            }
+            if category == Category::Flatpak && page.first_child().is_none() {
+                page.append(&note_label(t(
+                    "没有未使用的 Flatpak 运行时。",
+                    "No unused Flatpak runtimes.",
+                )));
+            }
             notebook.append_page(&scroll(&page), Some(&tab));
         }
-        if !inventory.notes.is_empty() {
+        if !general_notes.is_empty() {
             let page = gtk::Box::new(Vertical, 10);
             for edge in ["margin-top", "margin-bottom", "margin-start", "margin-end"] {
                 page.set_property(edge, 12)
             }
-            for note in inventory.notes {
-                let detail = gtk::Label::new(Some(&note));
-                detail.set_xalign(0.);
-                detail.set_wrap(true);
-                detail.set_wrap_mode(gtk::pango::WrapMode::Char);
-                detail.set_selectable(true);
-                detail.add_css_class("dim-label");
-                page.append(&detail);
+            for note in general_notes {
+                page.append(&note_label(&note));
             }
             let tab = gtk::Label::new(Some(t("其他", "Other")));
             notebook.append_page(&scroll(&page), Some(&tab));
@@ -385,6 +406,17 @@ impl Batch {
             Self::Flatpak => Event::SpecialFlatpak(revision, chosen),
         }
     }
+}
+
+/// Dim, wrapped label used for diagnostics in category pages.
+fn note_label(text: &str) -> gtk::Label {
+    let detail = gtk::Label::new(Some(text));
+    detail.set_xalign(0.);
+    detail.set_wrap(true);
+    detail.set_wrap_mode(gtk::pango::WrapMode::Char);
+    detail.set_selectable(true);
+    detail.add_css_class("dim-label");
+    detail
 }
 
 /// Runtime reference with its install scope, localized for display.
