@@ -140,6 +140,7 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "diskcleaner-core",
+ "libc",
  "rusqlite",
  "rustix",
  "serde_json",

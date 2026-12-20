@@ -217,7 +217,7 @@ impl Ui {
             let result = special::execute(item.clone(), &protected, &stop);
             let text = match result {
                 Ok(Prepared::Files(plan)) => {
-                    clean::recycle_plan(plan, stop, tx, Some(item));
+                    clean::recycle_plan(*plan, stop, tx, Some(item));
                     return;
                 }
                 Ok(Prepared::External(msg)) => msg,

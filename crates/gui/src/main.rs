@@ -66,6 +66,7 @@ enum Note {
     },
     Duplicates {
         groups: usize,
+        shared: usize,
         unreadable: usize,
     },
 }
@@ -88,12 +89,28 @@ impl Note {
                 errors,
                 skipped
             ),
-            Self::Duplicates { groups, unreadable } => trf!(
-                "{} 组重复文件 · {} 项无法核实",
-                "{} duplicate groups · {} unverifiable items",
+            Self::Duplicates {
                 groups,
-                unreadable
-            ),
+                shared,
+                unreadable,
+            } => {
+                let base = trf!(
+                    "{} 组重复文件 · {} 项无法核实",
+                    "{} duplicate groups · {} unverifiable items",
+                    groups,
+                    unreadable
+                );
+                if *shared > 0 {
+                    trf!(
+                        "{} · {} 组共享 extent（删除不释放空间）",
+                        "{} · {} shared-extent groups (deleting frees nothing)",
+                        base,
+                        shared
+                    )
+                } else {
+                    base
+                }
+            }
         }
     }
 }
@@ -924,16 +941,21 @@ impl Ui {
                 "text-x-generic-symbolic"
             };
             line.append(&gtk::Image::from_icon_name(icon));
-            let desc = if let Some(group) = self.basket.ids.get(&v.snap.nodes()[i].identity) {
-                trf!(
-                    "[重复组 {}] {}",
-                    "[duplicate group {}] {}",
-                    group,
+            let desc =
+                if let Some(&(group, shared)) = self.basket.ids.get(&v.snap.nodes()[i].identity) {
+                    if shared {
+                        trf!("[共享副本 {}] {}", "[shared copy {}] {}", group, v.name(i))
+                    } else {
+                        trf!(
+                            "[重复组 {}] {}",
+                            "[duplicate group {}] {}",
+                            group,
+                            v.name(i)
+                        )
+                    }
+                } else {
                     v.name(i)
-                )
-            } else {
-                v.name(i)
-            };
+                };
             let name = label(&desc);
             name.set_width_chars(8);
             name.set_hexpand(true);

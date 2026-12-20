@@ -11,7 +11,7 @@ pub(super) struct Basket {
     pub selected: BTreeSet<usize>,
     pub protected: Vec<PathBuf>,
     pub groups: Duplicates,
-    pub ids: Arc<HashMap<(u64, u64), usize>>,
+    pub ids: Arc<crate::model::DuplicateMap>,
     pub receipts: Vec<trash::Receipt>,
     pub checked: bool,
     pub busy: bool,
@@ -61,11 +61,17 @@ impl Ui {
         let mut ids = HashMap::new();
         for (g, items) in d.groups.iter().enumerate() {
             for &i in items {
-                ids.insert(s.nodes()[i].identity, g + 1);
+                ids.insert(s.nodes()[i].identity, (g + 1, false));
+            }
+        }
+        for (g, items) in d.shared.iter().enumerate() {
+            for &i in items {
+                ids.insert(s.nodes()[i].identity, (g + 1, true));
             }
         }
         self.note = Note::Duplicates {
             groups: d.groups.len(),
+            shared: d.shared.len(),
             unreadable: d.unreadable,
         };
         self.basket.ids = Arc::new(ids);
@@ -276,6 +282,17 @@ impl Ui {
                 "This snapshot has not been checked for duplicates; cancel and run duplicate detection if you need copy protection.",
             )
         };
+        let basis = if self.basket.checked {
+            t(
+                "已分配口径；共享 extent 依据查重时的 extent 比较",
+                "allocated basis; shared extents from the duplicate check's extent comparison",
+            )
+        } else {
+            t(
+                "已分配口径；未查重，未识别 reflink 与快照共享 extent",
+                "allocated basis; not checked for duplicates, reflink and snapshot shared extents are not detected",
+            )
+        };
         let retained = if est.retained_bytes > 0 {
             trf!(
                 "\n清单外仍有硬链接的 {} 个 inode 对应 {} B，清空回收站后仍不会释放。",
@@ -286,27 +303,49 @@ impl Ui {
         } else {
             String::new()
         };
+        let shared = if est.shared_bytes > 0 {
+            trf!(
+                "\n已识别的共享 extent（reflink/快照副本）{} 个 inode 对应 {} B，删除不释放空间，未计入预计释放。",
+                "\n{} inodes are known shared-extent copies (reflink/snapshot); their {} B free nothing when deleted and are excluded from the expected release.",
+                est.shared_inodes,
+                est.shared_bytes
+            )
+        } else {
+            String::new()
+        };
+        let unknown = if est.unknown_bytes > 0 {
+            trf!(
+                "\n{} 个 inode 的 extent 无法读取，共享状态未知，按保守口径未计入预计释放。",
+                "\n{} inodes have unreadable extent maps; sharing is unknown and they are excluded from the expected release.",
+                est.unknown_inodes
+            )
+        } else {
+            String::new()
+        };
         let btrfs = if uses_btrfs {
             format!(
                 "\n{}",
                 t(
-                    "该快照包含 btrfs 卷：共享 extent 未识别，预计释放可能偏大；可用 `btrfs filesystem du` 查看共享占用。",
-                    "This snapshot includes btrfs: shared extents are not detected, so the expected release may be overstated; use `btrfs filesystem du` to inspect sharing.",
+                    "该快照包含 btrfs 卷：共享 extent 仅对查重候选文件比较，其余文件未识别，预计释放可能偏大；可用 `btrfs filesystem du` 查看共享占用。",
+                    "This snapshot includes btrfs: shared extents are compared only for duplicate candidates, other files are not checked, so the expected release may be overstated; use `btrfs filesystem du` to inspect sharing.",
                 )
             )
         } else {
             String::new()
         };
         body.buffer().set_text(&trf!(
-            "{}\n合并父子项后共 {} 项，包含 {} 个文件：已分配 {} B（同一 inode 只计一次），逻辑大小 {} B。\n清空回收站后预计释放 {} B（已分配口径；未识别 reflink 与快照共享 extent）。{}{}\n目录将整体移入回收站。移入不等于立即释放空间；恢复取决于系统后端。失败不会永久删除。\n\n{}",
-            "{}\nAfter merging parent and child entries there are {} items containing {} files: {} B allocated (each inode counted once), {} B logical.\nExpected release after emptying the trash: {} B (allocated basis; reflink and snapshot shared extents are not detected).{}{}\nDirectories move to the trash as a whole. Moving does not immediately free space; restoration depends on the system backend. Failures never permanently delete files.\n\n{}",
+            "{}\n合并父子项后共 {} 项，包含 {} 个文件：已分配 {} B（同一 inode 只计一次），逻辑大小 {} B。\n清空回收站后预计释放 {} B（{}）。{}{}{}{}\n目录将整体移入回收站。移入不等于立即释放空间；恢复取决于系统后端。失败不会永久删除。\n\n{}",
+            "{}\nAfter merging parent and child entries there are {} items containing {} files: {} B allocated (each inode counted once), {} B logical.\nExpected release after emptying the trash: {} B ({}).{}{}{}{}\nDirectories move to the trash as a whole. Moving does not immediately free space; restoration depends on the system backend. Failures never permanently delete files.\n\n{}",
             guard,
             paths.len(),
             est.files,
             est.allocated,
             est.logical,
             est.release,
+            basis,
             retained,
+            shared,
+            unknown,
             btrfs,
             paths.join("\n")
         ));
@@ -375,8 +414,8 @@ pub(super) fn recycle_plan(
     let receipts = batch.finish();
     let identified: std::collections::HashSet<_> = receipts.iter().map(|r| &r.original).collect();
     let mut text = trf!(
-        "清单共 {} 项、{} 个文件：已分配 {} B（同一 inode 只计一次），逻辑大小 {} B；清空回收站后预计释放 {} B（已分配口径，未识别 reflink/快照共享 extent）。\n",
-        "List: {} items, {} files: {} B allocated (each inode counted once), {} B logical; expected release after emptying the trash: {} B (allocated basis; reflink/snapshot shared extents not detected).\n",
+        "清单共 {} 项、{} 个文件：已分配 {} B（同一 inode 只计一次），逻辑大小 {} B；清空回收站后预计释放 {} B（已分配口径；共享 extent 按可用的 extent 比较，其余未识别）。\n",
+        "List: {} items, {} files: {} B allocated (each inode counted once), {} B logical; expected release after emptying the trash: {} B (allocated basis; shared extents from available extent comparison, others unknown).\n",
         items,
         est.files,
         est.allocated,

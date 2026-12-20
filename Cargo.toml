@@ -11,4 +11,6 @@ diskcleaner-core = { path = "crates/core" }
 diskcleaner-linux = { path = "crates/linux" }
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+# Unsafe is allowed only in `crates/linux/src/extents.rs` (FIEMAP ioctl), which
+# carries a local #![allow(unsafe_code)] and documents its safety invariants.
+unsafe_code = "deny"

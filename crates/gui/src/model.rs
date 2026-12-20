@@ -5,12 +5,15 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
 };
 
+/// Duplicate group number and whether the path is a shared-extent copy.
+pub type DuplicateMap = std::collections::HashMap<(u64, u64), (usize, bool)>;
+
 #[derive(Default, Clone)]
 pub struct Query {
     pub scope: usize,
     pub expression: String,
     pub filter: Option<diskcleaner_core::Filter>,
-    pub duplicates: Option<Arc<std::collections::HashMap<(u64, u64), usize>>>,
+    pub duplicates: Option<Arc<DuplicateMap>>,
     pub empty_only: bool,
     pub kind: Option<String>,
     pub ext: Option<OsString>,

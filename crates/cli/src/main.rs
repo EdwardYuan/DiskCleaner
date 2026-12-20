@@ -216,7 +216,20 @@ fn scan(args: &[OsString]) -> ExitCode {
                 }
             }
         }
+        for (index, g) in d.shared.iter().enumerate() {
+            for &i in g {
+                if a.usage[i].files > 0 {
+                    println!("共享副本 {} {:?}", index + 1, snapshot.path(i))
+                }
+            }
+        }
         eprintln!("查重无法核实 {} 项", d.unreadable);
+        if !d.shared.is_empty() {
+            eprintln!("共享 extent 副本删除后不释放空间，未列入重复组");
+        }
+        if !d.unknown.is_empty() {
+            eprintln!("共享 extent 未知 {} 项", d.unknown.len());
+        }
     }
     if let Some(mut ctx) = ctx {
         ctx.focus(None, &expr);

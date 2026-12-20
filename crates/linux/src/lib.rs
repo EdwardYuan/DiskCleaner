@@ -36,6 +36,8 @@ mod tests {
 mod scanner;
 pub use scanner::*;
 
+mod extents;
+
 pub mod cleanup;
 pub mod duplicates;
 pub mod special;

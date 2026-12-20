@@ -40,6 +40,13 @@ pub struct Estimate {
     /// Inodes with links outside the plan; their `retained_bytes` stay allocated.
     pub retained_inodes: u64,
     pub retained_bytes: u128,
+    /// Inodes with extents shared by reflink or snapshot copies; deleting them frees nothing.
+    pub shared_inodes: u64,
+    pub shared_bytes: u128,
+    /// Inodes whose extent map could not be read; sharing is unknown, so they are
+    /// excluded from `release` (conservative).
+    pub unknown_inodes: u64,
+    pub unknown_bytes: u128,
 }
 pub struct CleanupPlan {
     snap: Arc<Snapshot>,
@@ -47,6 +54,8 @@ pub struct CleanupPlan {
     members: HashMap<usize, Vec<usize>>,
     keep: HashMap<(u64, u64), Arc<[usize]>>,
     protected: Vec<PathBuf>,
+    shared: HashSet<(u64, u64)>,
+    unknown: HashSet<(u64, u64)>,
 }
 fn check_path(s: &Snapshot, i: usize, protected: &[PathBuf]) -> Result<(), String> {
     let path = s.path(i);
@@ -361,12 +370,38 @@ impl CleanupPlan {
                 }
             }
         }
+        let mut shared = HashSet::new();
+        for group in &groups.shared {
+            for &i in group {
+                if i >= owners.len() {
+                    return Err(t(
+                        "查重结果不属于此快照",
+                        "The duplicate-check result does not belong to this snapshot",
+                    )
+                    .into());
+                }
+                shared.insert(snap.nodes()[i].identity);
+            }
+        }
+        let mut unknown = HashSet::new();
+        for &i in &groups.unknown {
+            if i >= owners.len() {
+                return Err(t(
+                    "查重结果不属于此快照",
+                    "The duplicate-check result does not belong to this snapshot",
+                )
+                .into());
+            }
+            unknown.insert(snap.nodes()[i].identity);
+        }
         Ok(Self {
             snap,
             items,
             members,
             keep,
             protected,
+            shared,
+            unknown,
         })
     }
     pub fn summary(&self) -> Estimate {
@@ -385,9 +420,15 @@ impl CleanupPlan {
                 .or_insert((n.links, n.allocated, 0))
                 .2 += 1;
         }
-        for &(links, allocated, planned) in inodes.values() {
+        for (&identity, &(links, allocated, planned)) in &inodes {
             est.allocated += u128::from(allocated);
-            if planned == u64::from(links) {
+            if self.shared.contains(&identity) {
+                est.shared_inodes += 1;
+                est.shared_bytes += u128::from(allocated);
+            } else if self.unknown.contains(&identity) {
+                est.unknown_inodes += 1;
+                est.unknown_bytes += u128::from(allocated);
+            } else if planned == u64::from(links) {
                 est.release += u128::from(allocated);
             } else {
                 est.retained_inodes += 1;
@@ -647,6 +688,43 @@ mod tests {
         let e = plan.summary();
         assert_eq!((e.files, e.allocated, e.release), (1, 8192, 0));
         assert_eq!((e.retained_inodes, e.retained_bytes), (1, 8192));
+    }
+
+    #[test]
+    fn summary_excludes_shared_and_unknown_extents_from_release() {
+        let file = |name: &str, allocated: u64, ino: u64| Node {
+            name: name.into(),
+            parent: Some(0),
+            directory: false,
+            logical: allocated,
+            allocated,
+            identity: (1, ino),
+            links: 1,
+            mount: 1,
+            modified: 0,
+            accessed: 0,
+            changed: (0, 0),
+            omitted: false,
+            incomplete: false,
+        };
+        let nodes = vec![
+            node("/", None, true),
+            file("reflink", 8192, 1),
+            file("unknown", 4096, 2),
+            file("plain", 2048, 3),
+        ];
+        let snap = Arc::new(Snapshot::new(SnapshotId(1), nodes).unwrap());
+        let duplicates = Duplicates {
+            shared: vec![vec![1]],
+            unknown: vec![2],
+            ..Default::default()
+        };
+        let plan = CleanupPlan::freeze(snap, &[1, 2, 3].into(), &duplicates, vec![]).unwrap();
+        let e = plan.summary();
+        assert_eq!(e.allocated, 8192 + 4096 + 2048);
+        assert_eq!((e.shared_inodes, e.shared_bytes), (1, 8192));
+        assert_eq!((e.unknown_inodes, e.unknown_bytes), (1, 4096));
+        assert_eq!(e.release, 2048);
     }
 
     #[test]

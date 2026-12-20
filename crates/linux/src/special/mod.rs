@@ -373,7 +373,7 @@ fn discover_with(
 }
 
 pub enum Prepared {
-    Files(CleanupPlan),
+    Files(Box<CleanupPlan>),
     External(String),
 }
 /// Only called for the single row confirmed in the UI. No unattended execution.
@@ -390,7 +390,9 @@ pub fn execute(
     }
     match &item.action {
         Action::Inspect => Err(t("此项只供检查", "This item is for inspection only").into()),
-        Action::Files { .. } => cache::prepare(&item, protected, stop).map(Prepared::Files),
+        Action::Files { .. } => {
+            cache::prepare(&item, protected, stop).map(|plan| Prepared::Files(Box::new(plan)))
+        }
         Action::Tool => commands::execute(&commands::Local, &item, stop).map(Prepared::External),
         Action::GoMod { .. } => {
             let mut report = gomod::execute(vec![item], protected, stop);
