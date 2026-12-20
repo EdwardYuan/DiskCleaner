@@ -40,7 +40,8 @@ pub struct Node {
     pub logical: u64,
     pub allocated: u64,
     pub identity: (u64, u64),
-    pub linked: bool,
+    /// Hard-link count (`nlink`) observed at scan time.
+    pub links: u32,
     pub mount: u64,
     pub modified: i64,
     pub accessed: i64,
@@ -53,6 +54,12 @@ pub struct Node {
 pub struct Snapshot {
     id: SnapshotId,
     nodes: Vec<Node>,
+    filesystems: BTreeMap<u64, String>,
+}
+impl Node {
+    pub fn linked(&self) -> bool {
+        self.links > 1
+    }
 }
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Usage {
@@ -120,7 +127,28 @@ impl Snapshot {
                 .iter()
                 .enumerate()
                 .all(|(i, n)| n.parent.is_none_or(|p| p < i && nodes[p].directory)))
-        .then_some(Self { id, nodes })
+        .then_some(Self {
+            id,
+            nodes,
+            filesystems: BTreeMap::new(),
+        })
+    }
+    /// Attach the filesystem type of each mount referenced by the snapshot.
+    pub fn with_filesystems(mut self, filesystems: BTreeMap<u64, String>) -> Self {
+        self.filesystems = filesystems;
+        self
+    }
+    /// Filesystem type recorded for a mount id; absent when no mount table was supplied.
+    pub fn filesystem(&self, mount: u64) -> Option<&str> {
+        self.filesystems.get(&mount).map(String::as_str)
+    }
+    pub fn filesystems(&self) -> &BTreeMap<u64, String> {
+        &self.filesystems
+    }
+    /// True when any scanned mount is btrfs: allocated bytes are compressed and
+    /// shared extents (reflinks, snapshots) are not deduplicated.
+    pub fn uses_btrfs(&self) -> bool {
+        self.filesystems.values().any(|fs| fs == "btrfs")
     }
     pub fn nodes(&self) -> &[Node] {
         &self.nodes
@@ -181,7 +209,7 @@ impl Snapshot {
                 a.usage[i].incomplete = n.incomplete;
             } else if matches(n) {
                 a.files.push(i);
-                if n.linked {
+                if n.linked() {
                     let owner = owners.entry(n.identity).or_insert(i);
                     if *owner != i && self.path(i).as_os_str() < self.path(*owner).as_os_str() {
                         *owner = i
@@ -194,7 +222,7 @@ impl Snapshot {
                 return None;
             }
             let n = &self.nodes[i];
-            let count = !n.linked || owners.get(&n.identity) == Some(&i);
+            let count = !n.linked() || owners.get(&n.identity) == Some(&i);
             let u = Usage {
                 files: 1,
                 logical: n.logical.into(),

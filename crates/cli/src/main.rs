@@ -197,6 +197,11 @@ fn scan(args: &[OsString]) -> ExitCode {
             ExitCode::FAILURE
         };
     };
+    if snapshot.uses_btrfs() {
+        eprintln!(
+            "注意：扫描包含 btrfs 卷；已分配为压缩后占用，reflink/快照共享 extent 未去重，总量可能偏大（可用 btrfs filesystem du 查看共享占用）"
+        );
+    }
     let Some(a) = snapshot.analyze(None, |n| filter.matches(n), limit, &cancel) else {
         return ExitCode::from(130);
     };

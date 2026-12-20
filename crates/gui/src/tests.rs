@@ -17,7 +17,7 @@ fn sample() -> Arc<Snapshot> {
             logical: size,
             allocated: size * 2,
             identity: (0, nodes.len() as u64),
-            linked: false,
+            links: 1,
             mount: 1,
             modified: 0,
             accessed: 0,
@@ -249,6 +249,25 @@ fn gtk_flow() {
 }
 
 #[test]
+fn volume_titles_flag_btrfs_limitations() {
+    let btrfs = VolumeEntry {
+        path: "/mnt/data".into(),
+        filesystem: "btrfs".into(),
+        capacity: Some((1, 2)),
+    };
+    let title = btrfs.title();
+    assert!(
+        title.contains("btrfs") && title.contains("extent"),
+        "{title}"
+    );
+    let ext4 = VolumeEntry {
+        filesystem: "ext4".into(),
+        ..btrfs
+    };
+    assert!(!ext4.title().contains("extent"), "{}", ext4.title());
+}
+
+#[test]
 fn filtered_selection_never_includes_parent() {
     let stop = AtomicBool::new(false);
     let view = View::build(
@@ -290,7 +309,7 @@ fn chart_resize_benchmark() {
             logical,
             allocated: logical,
             identity: (0, nodes.len() as u64),
-            linked: false,
+            links: 1,
             mount: 1,
             modified: 0,
             accessed: 0,

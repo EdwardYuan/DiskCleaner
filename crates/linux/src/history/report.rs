@@ -102,6 +102,9 @@ impl Store {
                             ". Directory rows already include their children; do not add them to file rows again."
                         )
                     )?;
+                    if has_btrfs(&meta["filesystems"]) {
+                        writeln!(w, "<p>{}</p>", html(btrfs_note()))?;
+                    }
                     writeln!(
                         w,
                         "<details><summary>{}</summary><pre>{}</pre></details>",

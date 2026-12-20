@@ -126,7 +126,7 @@ pub fn find(s: &Snapshot, c: &AtomicBool) -> Option<Duplicates> {
         if c.load(Ordering::Relaxed) {
             return None;
         }
-        if !n.directory && (!n.linked || seen.insert(n.identity)) {
+        if !n.directory && (!n.linked() || seen.insert(n.identity)) {
             sizes.entry(n.logical).or_default().push(i)
         }
     }
@@ -190,7 +190,7 @@ mod tests {
             logical: 0,
             allocated: 0,
             identity: (0, 0),
-            linked: false,
+            links: 1,
             mount: 1,
             modified: 0,
             accessed: 0,

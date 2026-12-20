@@ -239,6 +239,7 @@ impl Ui {
     }
     pub(super) fn preview(&mut self) {
         let Some(s) = self.source.clone() else { return };
+        let uses_btrfs = s.uses_btrfs();
         let plan = match CleanupPlan::freeze(
             s,
             &self.basket.selected,
@@ -251,7 +252,7 @@ impl Ui {
                 return;
             }
         };
-        let (files, logical) = plan.summary();
+        let est = plan.summary();
         let paths = plan.paths().map(|p| format!("{p:?}")).collect::<Vec<_>>();
         let d = gtk::Dialog::builder()
             .title(t("确认移入系统回收站", "Confirm moving to system trash"))
@@ -275,13 +276,38 @@ impl Ui {
                 "This snapshot has not been checked for duplicates; cancel and run duplicate detection if you need copy protection.",
             )
         };
+        let retained = if est.retained_bytes > 0 {
+            trf!(
+                "\n清单外仍有硬链接的 {} 个 inode 对应 {} B，清空回收站后仍不会释放。",
+                "\n{} inodes still have hard links outside this list; {} B stays allocated even after emptying the trash.",
+                est.retained_inodes,
+                est.retained_bytes
+            )
+        } else {
+            String::new()
+        };
+        let btrfs = if uses_btrfs {
+            format!(
+                "\n{}",
+                t(
+                    "该快照包含 btrfs 卷：共享 extent 未识别，预计释放可能偏大；可用 `btrfs filesystem du` 查看共享占用。",
+                    "This snapshot includes btrfs: shared extents are not detected, so the expected release may be overstated; use `btrfs filesystem du` to inspect sharing.",
+                )
+            )
+        } else {
+            String::new()
+        };
         body.buffer().set_text(&trf!(
-            "{}\n合并父子项后共 {} 项，包含 {} 个文件，逻辑大小 {} B。目录将整体移入回收站。\n移入不等于释放空间；恢复取决于系统后端。失败不会永久删除。\n\n{}",
-            "{}\nAfter merging parent and child entries there are {} items containing {} files, logical size {} B. Directories will be moved to trash as a whole.\nMoving to trash does not immediately free space; restoration depends on the system backend. Failures never permanently delete files.\n\n{}",
+            "{}\n合并父子项后共 {} 项，包含 {} 个文件：已分配 {} B（同一 inode 只计一次），逻辑大小 {} B。\n清空回收站后预计释放 {} B（已分配口径；未识别 reflink 与快照共享 extent）。{}{}\n目录将整体移入回收站。移入不等于立即释放空间；恢复取决于系统后端。失败不会永久删除。\n\n{}",
+            "{}\nAfter merging parent and child entries there are {} items containing {} files: {} B allocated (each inode counted once), {} B logical.\nExpected release after emptying the trash: {} B (allocated basis; reflink and snapshot shared extents are not detected).{}{}\nDirectories move to the trash as a whole. Moving does not immediately free space; restoration depends on the system backend. Failures never permanently delete files.\n\n{}",
             guard,
             paths.len(),
-            files,
-            logical,
+            est.files,
+            est.allocated,
+            est.logical,
+            est.release,
+            retained,
+            btrfs,
             paths.join("\n")
         ));
         d.content_area().append(&scroll(&body));
@@ -337,6 +363,8 @@ pub(super) fn recycle_plan(
     tx: Sender<Event>,
     special: Option<diskcleaner_linux::special::Candidate>,
 ) {
+    let est = plan.summary();
+    let items = plan.paths().count();
     let mut batch = trash::Batch::start();
     let reports = plan.execute(&c, |p| {
         if let Some(item) = &special {
@@ -346,7 +374,15 @@ pub(super) fn recycle_plan(
     });
     let receipts = batch.finish();
     let identified: std::collections::HashSet<_> = receipts.iter().map(|r| &r.original).collect();
-    let mut text = String::new();
+    let mut text = trf!(
+        "清单共 {} 项、{} 个文件：已分配 {} B（同一 inode 只计一次），逻辑大小 {} B；清空回收站后预计释放 {} B（已分配口径，未识别 reflink/快照共享 extent）。\n",
+        "List: {} items, {} files: {} B allocated (each inode counted once), {} B logical; expected release after emptying the trash: {} B (allocated basis; reflink/snapshot shared extents not detected).\n",
+        items,
+        est.files,
+        est.allocated,
+        est.logical,
+        est.release
+    );
     for report in reports {
         let state = match report.state {
             State::Recycled => {

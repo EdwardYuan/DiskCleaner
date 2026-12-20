@@ -116,11 +116,20 @@ impl VolumeEntry {
                 )
             })
             .unwrap_or_else(|| t("容量未知", "Capacity unknown").into());
+        let note = if self.filesystem == "btrfs" {
+            t(
+                "\nbtrfs：已分配为压缩后占用；reflink/快照共享 extent 未去重，总量可能偏大",
+                "\nbtrfs: allocated is compressed on-disk usage; reflink/snapshot shared extents are not deduplicated, totals may be overstated",
+            )
+        } else {
+            ""
+        };
         format!(
-            "{}  ·  {}\n{}",
+            "{}  ·  {}\n{}{}",
             self.path.display(),
             self.filesystem,
-            capacity
+            capacity,
+            note
         )
     }
 }
@@ -648,6 +657,10 @@ impl Ui {
         }
         self.ext.set_active(Some(ext_active.unwrap_or(0)));
         set_combo(&self.metric, &metric_labels());
+        self.metric.set_tooltip_text(Some(t(
+            "已分配 = 磁盘占用；btrfs 压缩文件为压缩后占用；同一 inode 只计一次并按最小路径归并；reflink 与快照共享 extent 尚未去重，总量可能偏大。逻辑大小按路径累加。",
+            "Allocated = on-disk usage; for btrfs compressed files it is the compressed size; each inode is counted once under the smallest path; reflink and snapshot shared extents are not deduplicated, so totals may be overstated. Logical size counts every path.",
+        )));
         set_combo(&self.mode, &mode_labels());
         self.expr.set_placeholder_text(Some(t(
             "高级筛选：glob=*.mp4;size=1024..",
@@ -860,11 +873,20 @@ impl Ui {
         ));
         self.summary
             .set_tooltip_text(Some(&format!("{} B", v.size(scope))));
+        let btrfs = if v.snap.uses_btrfs() {
+            t(
+                " · btrfs 卷：压缩占用已计，共享 extent 未去重（总量可能偏大）",
+                " · btrfs volume: compressed usage counted, shared extents not deduplicated (totals may be high)",
+            )
+        } else {
+            ""
+        };
         self.status.set_text(&trf!(
-            "{} · 目录开销 {}（另计）",
-            "{} · directory overhead {} (separate)",
+            "{} · 目录开销 {}（另计）{}",
+            "{} · directory overhead {} (separate){}",
             self.note.text(),
-            bytes(v.data.total.directory_bytes)
+            bytes(v.data.total.directory_bytes),
+            btrfs
         ));
         self.body.set_visible(true);
         self.canvas.set_visible(self.mode.active() != Some(3));

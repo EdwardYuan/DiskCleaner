@@ -43,6 +43,11 @@ fn path_changes_and_unknown_scope() {
     fs::write(root.join("old"), "a").unwrap();
     fs::write(root.join("changed"), "z").unwrap();
     let (s, a, ctx) = record(&root);
+    assert!(
+        ctx.filesystems.is_object() && !ctx.filesystems.as_object().unwrap().is_empty(),
+        "{:?}",
+        ctx.filesystems
+    );
     let id = store.save(&s, &a, &ctx).unwrap();
     fs::rename(root.join("old"), root.join("new")).unwrap();
     fs::write(root.join("changed"), vec![1; 65536]).unwrap();
@@ -106,6 +111,35 @@ fn disk_full_aborts_transaction() {
     assert_eq!(tmp.store().list().unwrap().len(), 1);
 }
 use std::fs::File;
+#[test]
+fn btrfs_snapshots_keep_the_limitation_note_in_exports_and_diffs() {
+    let tmp = Temp::new();
+    let mut store = tmp.store();
+    let root = tmp.0.join("data");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("f"), "x").unwrap();
+    let (s, a, mut ctx) = record(&root);
+    ctx.filesystems = json!({"1": "btrfs"});
+    let id = store.save(&s, &a, &ctx).unwrap();
+    let (s, a, mut ctx) = record(&root);
+    ctx.filesystems = json!({"1": "btrfs"});
+    let newer = store.save(&s, &a, &ctx).unwrap();
+    let diff = store.diff(id, newer).unwrap();
+    assert!(diff.contains("btrfs"), "{diff}");
+    let json_path = tmp.0.join("out.json");
+    store.export(id, &json_path).unwrap();
+    let text = fs::read_to_string(&json_path).unwrap();
+    let report: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(report["metadata"]["filesystems"]["1"], "btrfs");
+    let html_path = tmp.0.join("out.html");
+    store.export(id, &html_path).unwrap();
+    let html = fs::read_to_string(&html_path).unwrap();
+    assert!(
+        html.contains("btrfs") && html.contains("btrfs filesystem du"),
+        "{html}"
+    );
+}
+
 #[test]
 fn migration_rollback() {
     let mut db = Connection::open_in_memory().unwrap();

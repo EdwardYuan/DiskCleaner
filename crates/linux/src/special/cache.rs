@@ -71,7 +71,7 @@ fn select(
     let mut total = 0u128;
     let mut stamps = vec![];
     for (i, n) in snap.nodes().iter().enumerate() {
-        if n.directory || n.linked {
+        if n.directory || n.linked() {
             continue;
         }
         let p = snap.path(i);

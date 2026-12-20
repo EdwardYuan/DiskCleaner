@@ -70,6 +70,8 @@ pub struct Context {
     pub scope: Value,
     pub skipped: Value,
     pub result: String,
+    /// Mount id -> filesystem type for the scanned mounts; empty for older records.
+    pub filesystems: Value,
 }
 impl Context {
     /// Canonicalize the same predicate regardless of which frontend supplied it.
@@ -123,6 +125,13 @@ impl Context {
         }).collect();
         let complete =
             out.status == Status::Complete && out.errors.is_empty() && boundaries.is_some();
+        let filesystems: BTreeMap<String, String> =
+            out.snapshot.as_ref().map_or_else(BTreeMap::new, |s| {
+                s.filesystems()
+                    .iter()
+                    .map(|(id, fs)| (id.to_string(), fs.clone()))
+                    .collect()
+            });
         Self {
             timestamp: now(),
             complete,
@@ -133,8 +142,21 @@ impl Context {
             }),
             skipped: json!({"counts":out.skipped,"errors":errors}),
             result: trf!("{:?} · 仅扫描", "{:?} · scan only", out.status),
+            filesystems: json!(filesystems),
         }
     }
+}
+fn has_btrfs(filesystems: &Value) -> bool {
+    filesystems
+        .as_object()
+        .is_some_and(|m| m.values().any(|v| v.as_str() == Some("btrfs")))
+}
+/// Wording shared by reports and history diffs for btrfs volumes.
+pub(crate) fn btrfs_note() -> &'static str {
+    t(
+        "该快照包含 btrfs 卷：已分配字节为压缩后占用，reflink/快照共享 extent 未去重，总量可能偏大；可用 `btrfs filesystem du` 查看共享占用。",
+        "This snapshot includes a btrfs volume: allocated bytes are compressed on-disk usage and reflink/snapshot shared extents are not deduplicated, so totals can be overstated; use `btrfs filesystem du` to inspect sharing.",
+    )
 }
 
 pub struct Store {
@@ -245,7 +267,7 @@ impl Store {
             "format":1,"timestamp":ctx.timestamp,"scope":ctx.scope,"complete":ctx.complete,
             "skipped":ctx.skipped,"result":ctx.result,"files":total.files,
             "logical":total.logical.to_string(),"allocated":total.allocated.to_string(),
-            "directory_bytes":total.directory_bytes.to_string()
+            "directory_bytes":total.directory_bytes.to_string(),"filesystems":ctx.filesystems
         });
         tx.execute(
             "INSERT INTO scans(stamp,complete,root,metadata) VALUES(?,?,?,?)",
@@ -337,6 +359,7 @@ impl Store {
         if a["scope"] != b["scope"] || a["complete"] != true || b["complete"] != true {
             return Err(t("不可比较：范围、排除、挂载或规则不同，或存在不完整扫描", "Not comparable: scope, exclusions, mounts, or rules differ, or a scan was incomplete").into());
         }
+        let btrfs = has_btrfs(&a["filesystems"]) || has_btrfs(&b["filesystems"]);
         let before = self.entries(old)?;
         let after = self.entries(new)?;
         tx.commit()?;
@@ -412,6 +435,9 @@ impl Store {
             changes.len()
         ));
         lines.extend(changes);
+        if btrfs {
+            lines.push(btrfs_note().to_string())
+        }
         Ok(lines.join("\n"))
     }
 }

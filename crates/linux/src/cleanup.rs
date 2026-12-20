@@ -27,6 +27,20 @@ pub struct Report {
     pub path: PathBuf,
     pub state: State,
 }
+/// Size estimate for a cleanup plan. `allocated` counts each inode once (hard links
+/// share one inode); `release` is what emptying the trash is expected to free, which
+/// only includes inodes whose every hard link is in the plan. Reflink and snapshot
+/// shared extents are not detected, so `release` can be overstated.
+#[derive(Default, Debug, PartialEq, Eq)]
+pub struct Estimate {
+    pub files: u64,
+    pub logical: u128,
+    pub allocated: u128,
+    pub release: u128,
+    /// Inodes with links outside the plan; their `retained_bytes` stay allocated.
+    pub retained_inodes: u64,
+    pub retained_bytes: u128,
+}
 pub struct CleanupPlan {
     snap: Arc<Snapshot>,
     items: Vec<usize>,
@@ -355,17 +369,32 @@ impl CleanupPlan {
             protected,
         })
     }
-    pub fn summary(&self) -> (usize, u128) {
-        let mut count = 0;
-        let mut bytes = 0;
+    pub fn summary(&self) -> Estimate {
+        let mut est = Estimate::default();
+        // identity -> (links, allocated, links included in the plan)
+        let mut inodes = HashMap::<(u64, u64), (u32, u64, u64)>::new();
         for &i in self.members.values().flatten() {
             let n = &self.snap.nodes()[i];
-            if !n.directory {
-                count += 1;
-                bytes += u128::from(n.logical);
+            if n.directory {
+                continue;
+            }
+            est.files += 1;
+            est.logical += u128::from(n.logical);
+            inodes
+                .entry(n.identity)
+                .or_insert((n.links, n.allocated, 0))
+                .2 += 1;
+        }
+        for &(links, allocated, planned) in inodes.values() {
+            est.allocated += u128::from(allocated);
+            if planned == u64::from(links) {
+                est.release += u128::from(allocated);
+            } else {
+                est.retained_inodes += 1;
+                est.retained_bytes += u128::from(allocated);
             }
         }
-        (count, bytes)
+        est
     }
     pub fn paths(&self) -> impl Iterator<Item = PathBuf> + '_ {
         self.items.iter().map(|&i| self.snap.path(i))
@@ -457,7 +486,7 @@ mod tests {
             logical: 0,
             allocated: 0,
             identity: (0, 0),
-            linked: false,
+            links: 1,
             mount: 1,
             modified: 0,
             accessed: 0,
@@ -573,6 +602,51 @@ mod tests {
         // A path with no covering mount is refused.
         let table = vec![mount(1, "/mnt/data", "/", b"0:1", "ext4")];
         assert!(mount_allows_cleanup(&table, 1, Path::new("/home/user/a")).is_err());
+    }
+
+    #[test]
+    fn summary_uses_allocated_and_releases_only_fully_covered_hard_links() {
+        let file = |name: &str, logical: u64, allocated: u64, links: u32, ino: u64| Node {
+            name: name.into(),
+            parent: Some(0),
+            directory: false,
+            logical,
+            allocated,
+            identity: (1, ino),
+            links,
+            mount: 1,
+            modified: 0,
+            accessed: 0,
+            changed: (0, 0),
+            omitted: false,
+            incomplete: false,
+        };
+        let nodes = vec![
+            node("/", None, true),
+            file("sparse", 1 << 20, 4096, 1, 1),
+            file("pair-a", 100, 8192, 2, 2),
+            file("pair-b", 100, 8192, 2, 2),
+            file("one-of-two", 50, 4096, 2, 3),
+        ];
+        let snap = Arc::new(Snapshot::new(SnapshotId(1), nodes).unwrap());
+        let plan = CleanupPlan::freeze(
+            snap.clone(),
+            &[1, 2, 3, 4].into(),
+            &Duplicates::default(),
+            vec![],
+        )
+        .unwrap();
+        let e = plan.summary();
+        assert_eq!(e.files, 4);
+        assert_eq!(e.logical, (1 << 20) + 100 + 100 + 50);
+        assert_eq!(e.allocated, 4096 + 8192 + 4096);
+        assert_eq!(e.release, 4096 + 8192);
+        assert_eq!((e.retained_inodes, e.retained_bytes), (1, 4096));
+        // Selecting one path of a hard-linked pair releases nothing for that inode.
+        let plan = CleanupPlan::freeze(snap, &[2].into(), &Duplicates::default(), vec![]).unwrap();
+        let e = plan.summary();
+        assert_eq!((e.files, e.allocated, e.release), (1, 8192, 0));
+        assert_eq!((e.retained_inodes, e.retained_bytes), (1, 8192));
     }
 
     #[test]

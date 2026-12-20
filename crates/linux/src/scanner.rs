@@ -308,7 +308,7 @@ fn walk(
                 logical: meta.len(),
                 allocated: meta.blocks().saturating_mul(512),
                 identity,
-                linked: meta.nlink() > 1,
+                links: u32::try_from(meta.nlink()).unwrap_or(u32::MAX),
                 modified: meta.mtime(),
                 accessed: meta.atime(),
                 changed: (meta.ctime(), meta.ctime_nsec()),
@@ -342,7 +342,14 @@ fn walk(
     if !nodes.is_empty() {
         // Snapshot IDs must not collide across independent scanner instances.
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        out.snapshot = Snapshot::new(SnapshotId(NEXT.fetch_add(1, Ordering::Relaxed)), nodes);
+        let referenced: HashSet<u64> = nodes.iter().map(|n| n.mount).collect();
+        let filesystems = table
+            .iter()
+            .filter(|m| referenced.contains(&m.id))
+            .map(|m| (m.id, m.filesystem.clone()))
+            .collect();
+        out.snapshot = Snapshot::new(SnapshotId(NEXT.fetch_add(1, Ordering::Relaxed)), nodes)
+            .map(|s| s.with_filesystems(filesystems));
         if out.snapshot.is_some() {
             out.status = if out.errors.is_empty() {
                 Status::Complete
@@ -385,6 +392,13 @@ mod tests {
                 }]),
             );
             let snap = result.snapshot.unwrap();
+            let src = snap.nodes().iter().find(|n| n.name == "src");
+            if cross_mounts {
+                assert_eq!(snap.filesystem(src.unwrap().mount), Some("ext4"));
+            } else {
+                assert!(src.is_none());
+            }
+            assert!(!snap.uses_btrfs());
             assert_eq!(
                 snap.nodes().iter().any(|n| n.name == "scanner.rs"),
                 cross_mounts
