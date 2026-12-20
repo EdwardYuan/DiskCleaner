@@ -289,10 +289,14 @@ pub(super) fn list(r: &impl Runner, rule: Rule) -> Result<Vec<Candidate>, String
     }
     Ok(items)
 }
-pub(super) fn discover(r: &impl Runner, stop: &AtomicBool, out: &mut Inventory) {
+pub(super) fn discover(r: &impl Runner, stop: &AtomicBool, sandbox: bool, out: &mut Inventory) {
     for rule in [Snap, Flatpak, Container, Image, Volume, Builder] {
         if stop.load(Ordering::Relaxed) {
             return;
+        }
+        if let Some(reason) = sandbox_block(rule, sandbox) {
+            out.notes.push(format!("{}: {reason}", rule.info().0));
+            continue;
         }
         match list(r, rule) {
             Ok(items) => out.candidates.extend(items),
@@ -315,6 +319,9 @@ pub(super) fn execute(
     item: &Candidate,
     stop: &AtomicBool,
 ) -> Result<String, String> {
+    if let Some(reason) = sandbox_block(item.rule, crate::flatpak_sandbox()) {
+        return Err(reason.into());
+    }
     recheck(r, item, stop)?;
     if stop.load(Ordering::Acquire) {
         return Err(t("已取消", "Cancelled").into());
@@ -413,6 +420,13 @@ pub(super) fn snap_action(r: &impl Runner, token: &str) -> Result<String, String
     Ok(trf!("已处理 {}", "Processed {}", item.target))
 }
 pub(super) fn authorize(item: &Candidate) -> Result<String, String> {
+    if crate::flatpak_sandbox() {
+        return Err(t(
+            "Flatpak 沙箱内不提供提权操作",
+            "Privilege elevation is not available inside the Flatpak sandbox",
+        )
+        .into());
+    }
     if !trusted(HELPER) {
         return Err(t(
             "未安装可信的系统助手，无法提权",

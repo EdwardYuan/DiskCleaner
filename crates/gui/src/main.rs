@@ -995,7 +995,13 @@ impl Ui {
             Event::SaveSnapshot => self.save_snapshot(),
             Event::History => self.load_history(),
             Event::Records(records) => self.history_dialog(records),
-            Event::Schedule => self.timer_status(),
+            Event::Schedule => {
+                if let Some(reason) = diskcleaner_linux::schedule::unavailable_reason() {
+                    self.message(t("定时任务不可用", "Schedule unavailable"), reason);
+                } else {
+                    self.timer_status();
+                }
+            }
             Event::TimerStatus(status) => self.timer_dialog(&status),
             Event::Notice(text) => {
                 if !self.cancel.is_visible() {

@@ -41,6 +41,23 @@ pub enum Rule {
     Journal,
 }
 use Rule::*;
+/// Scopes the Flatpak sandbox cannot run: host privileges or host tools are blocked.
+fn sandbox_block(rule: Rule, sandbox: bool) -> Option<&'static str> {
+    if !sandbox {
+        return None;
+    }
+    match rule {
+        Apt | Font | Journal | Snap => Some(t(
+            "Flatpak 沙箱内不可用：需要系统助手与提权操作",
+            "Unavailable in the Flatpak sandbox: requires the system helper and privilege elevation",
+        )),
+        Flatpak => Some(t(
+            "Flatpak 沙箱内不可用：清理未使用运行时需要宿主的 flatpak 与 Python GI",
+            "Unavailable in the Flatpak sandbox: cleaning unused runtimes needs the host flatpak and Python GI",
+        )),
+        _ => None,
+    }
+}
 impl Rule {
     pub fn info(self) -> (&'static str, &'static str) {
         match self {
@@ -314,6 +331,14 @@ pub fn user_files(project: Option<&Path>, protected: &[PathBuf], stop: &AtomicBo
     result
 }
 pub fn discover(project: Option<&Path>, protected: &[PathBuf], stop: &AtomicBool) -> Inventory {
+    discover_with(project, protected, stop, crate::flatpak_sandbox())
+}
+fn discover_with(
+    project: Option<&Path>,
+    protected: &[PathBuf],
+    stop: &AtomicBool,
+    sandbox: bool,
+) -> Inventory {
     let mut result = Inventory::default();
     let time = now();
     cache::discover(project, time, protected, stop, &mut result);
@@ -322,14 +347,21 @@ pub fn discover(project: Option<&Path>, protected: &[PathBuf], stop: &AtomicBool
         if stop.load(Ordering::Relaxed) {
             return Inventory::default();
         }
+        if let Some(reason) = sandbox_block(rule, sandbox) {
+            result.notes.push(format!("{}: {reason}", rule.info().0));
+            continue;
+        }
         match system::inspect(rule, time, protected) {
             Ok(Some(item)) => result.candidates.push(item),
             Ok(None) => {}
             Err(e) => result.notes.push(format!("{}: {e}", rule.info().0)),
         }
     }
-    commands::discover(&commands::Local, stop, &mut result);
-    if result.candidates.iter().any(|i| i.action == Action::Admin) && !commands::trusted(HELPER) {
+    commands::discover(&commands::Local, stop, sandbox, &mut result);
+    if !sandbox
+        && result.candidates.iter().any(|i| i.action == Action::Admin)
+        && !commands::trusted(HELPER)
+    {
         result.notes.push(trf!(
             "管理员操作仅预览：未安装可信助手 {}",
             "Administrator actions are preview only: trusted helper {} is not installed",
@@ -352,6 +384,9 @@ pub fn execute(
 ) -> Result<Prepared, String> {
     if stop.load(Ordering::Acquire) {
         return Err(t("已取消", "Cancelled").into());
+    }
+    if let Some(reason) = sandbox_block(item.rule, crate::flatpak_sandbox()) {
+        return Err(reason.into());
     }
     match &item.action {
         Action::Inspect => Err(t("此项只供检查", "This item is for inspection only").into()),

@@ -24,6 +24,24 @@ const TIMER: &str = "diskcleaner-daily.timer";
 const SERVICE: &str = "diskcleaner-daily.service";
 const HEADER: &str = "# Managed by DiskCleaner v1\n";
 const CONFIG: &str = "daily.json";
+fn sandbox_reason(sandbox: bool) -> Option<&'static str> {
+    sandbox.then(|| {
+        tt(
+            "Flatpak 沙箱内不可用：定时任务依赖 systemd 用户会话和稳定的 CLI 路径",
+            "Unavailable in the Flatpak sandbox: the scheduled task depends on a systemd user session and a stable CLI path",
+        )
+    })
+}
+/// Reason the daily schedule cannot run here, for the UI and CLI to report.
+pub fn unavailable_reason() -> Option<&'static str> {
+    sandbox_reason(crate::flatpak_sandbox())
+}
+fn check_sandbox() -> Result<()> {
+    match unavailable_reason() {
+        Some(reason) => Err(reason.into()),
+        None => Ok(()),
+    }
+}
 fn stamp(path: &Path) -> Result<Value> {
     let m = path.symlink_metadata()?;
     if !m.is_dir() || path.canonicalize()? != path {
@@ -165,6 +183,7 @@ fn config(root: &Path, at: &str, allow: bool) -> Result<Value> {
     )
 }
 pub fn set(cli: &Path, root: &Path, at: &str, allow: bool) -> Result<()> {
+    check_sandbox()?;
     install(cli, root, at, allow, systemctl)
 }
 fn install(
@@ -203,6 +222,7 @@ fn install(
     write(&dir.join(CONFIG), &cfg.to_string())
 }
 pub fn disable() -> Result<()> {
+    check_sandbox()?;
     uninstall(systemctl)
 }
 fn uninstall(control: impl Fn(&[&str]) -> Result<()>) -> Result<()> {
@@ -235,6 +255,7 @@ fn root(cfg: &Value) -> Result<PathBuf> {
     Ok(std::ffi::OsString::from_vec(raw).into())
 }
 pub fn status() -> Result<String> {
+    check_sandbox()?;
     let dir = state_dir()?;
     if !dir.join(CONFIG).try_exists()? {
         return Ok(tt("未授权定时任务", "No scheduled task is authorized").into());
@@ -430,6 +451,11 @@ mod tests {
         revoke(&dir).unwrap();
         assert!(allowed(&dir, &old, trigger, day, &dir).is_err());
         fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn flatpak_sandbox_reason_is_only_reported_in_the_sandbox() {
+        assert!(sandbox_reason(true).unwrap().contains("Flatpak"));
+        assert!(sandbox_reason(false).is_none());
     }
     #[test]
     fn fixed_service_and_no_catchup() {

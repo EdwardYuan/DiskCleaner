@@ -109,7 +109,12 @@ fn failed_probes_and_drift_never_write() {
 #[test]
 fn stable_order_and_inert_candidates() {
     let mut result = Inventory::default();
-    commands::discover(&Fake::default(), &AtomicBool::new(false), &mut result);
+    commands::discover(
+        &Fake::default(),
+        &AtomicBool::new(false),
+        false,
+        &mut result,
+    );
     result.normalize();
     let expected = result.candidates.clone();
     result.candidates.reverse();
@@ -125,6 +130,30 @@ fn stable_order_and_inert_candidates() {
     };
     assert!(execute(item, &[], &AtomicBool::new(false)).is_err());
     assert!(helper(&["/bin/sh".into(), "a".repeat(64)]).is_err());
+}
+
+#[test]
+fn flatpak_sandbox_reports_host_only_scopes_as_unavailable() {
+    let mut result = Inventory::default();
+    commands::discover(&Fake::default(), &AtomicBool::new(false), true, &mut result);
+    for rule in [Snap, Flatpak] {
+        assert!(result.candidates.iter().all(|c| c.rule != rule));
+        assert!(
+            result.notes.iter().any(|n| n.starts_with(rule.info().0)),
+            "missing note for {rule:?}"
+        );
+    }
+    assert!(result.candidates.iter().any(|c| c.rule == Container));
+    for rule in [Apt, Font, Journal, Snap, Flatpak] {
+        assert!(sandbox_block(rule, true).is_some(), "{rule:?}");
+        assert!(sandbox_block(rule, false).is_none(), "{rule:?}");
+    }
+    for rule in [
+        Thumbnail, Firefox, Chromium, Pip, Npm, Build, Dependency, GoMod, Container, Image, Volume,
+        Builder,
+    ] {
+        assert!(sandbox_block(rule, true).is_none(), "{rule:?}");
+    }
 }
 
 #[test]

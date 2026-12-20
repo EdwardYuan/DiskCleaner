@@ -1,0 +1,41 @@
+# Offline-buildable Flatpak manifest for DiskCleaner (degraded feature set).
+# Build with scripts/build-flatpak.sh, which stages the source tree at `src/`
+# (including vendored crates at `src/vendor`) next to a copy of this manifest.
+# The privileged helper, the daily schedule, and host package tools are not
+# available inside the sandbox; the app detects /.flatpak-info and reports those
+# scopes as unavailable with a reason.
+app-id: io.diskcleaner.DiskCleaner
+runtime: org.gnome.Platform
+runtime-version: "51"
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: diskcleaner-gui
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/diskcleaner/cargo
+
+finish-args:
+  # Scanning and trashing host files needs host access; the app itself never elevates.
+  - --filesystem=host
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  # Used when the sandboxed GIO trash cannot record receipts for restore.
+  - --talk-name=org.freedesktop.portal.Trash
+
+modules:
+  - name: diskcleaner
+    buildsystem: simple
+    build-commands:
+      - cargo build --release --locked --offline -p diskcleaner-gui -p diskcleaner-cli
+      - install -Dm755 target/release/diskcleaner-gui /app/bin/diskcleaner-gui
+      - install -Dm755 target/release/diskcleaner-cli /app/bin/diskcleaner-cli
+      - install -Dm644 packaging/flatpak/io.diskcleaner.DiskCleaner.desktop /app/share/applications/io.diskcleaner.DiskCleaner.desktop
+      - install -Dm644 packaging/flatpak/io.diskcleaner.DiskCleaner.svg /app/share/icons/hicolor/scalable/apps/io.diskcleaner.DiskCleaner.svg
+    sources:
+      - type: dir
+        path: src

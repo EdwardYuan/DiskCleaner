@@ -119,6 +119,12 @@ The timer depends on a systemd user session and a stable CLI path. Only one inst
 
 An amd64 candidate package `diskcleaner_0.1.0_amd64.deb` is built on Ubuntu 22.04. Verify its checksum, then install with `sudo apt install ./diskcleaner_0.1.0_amd64.deb`; upgrade the same way with a newer package. Before uninstalling, run `diskcleaner-cli schedule disable` in the user session, then `sudo apt remove diskcleaner`. Configuration, history, and reports in user directories are not removed. The package installs the system helper but never starts the GUI as root and does not enable a scheduled task by default. Installation, upgrade, and uninstallation were verified in clean Ubuntu 22.04 and Debian 12 containers; do not treat X11 and Wayland tests in containers as full GNOME/KDE compatibility certification.
 
+## Flatpak bundle
+
+On a machine with `org.gnome.Sdk//51`, `org.gnome.Platform//51`, and `org.freedesktop.Sdk.Extension.rust-stable//26.08` installed, run `scripts/build-flatpak.sh`. Dependencies are pinned with `cargo vendor`, the Flatpak build itself uses no network, and the output is `target/dist/diskcleaner_0.1.0_x86_64.flatpak` with a checksum. Install with `flatpak install --user --bundle diskcleaner_0.1.0_x86_64.flatpak` (the first run needs network or a local copy of the runtime) and start with `flatpak run io.diskcleaner.DiskCleaner`. The manifest declares `--filesystem=host` to inspect and trash host files and provides no privilege-escalation path.
+
+The Flatpak build is a reduced feature set: system-helper scopes (APT cache, font index, system logs, disabled Snap revisions) and unused Flatpak runtime cleanup are unavailable inside the sandbox, and the UI and CLI show only the reason; the daily schedule is not provided and `schedule` commands report why; settings, history, and reports live in `~/.var/app/io.diskcleaner.DiskCleaner/` and are separate from the deb build. Regular files are still only moved to the trash; if the sandbox backend cannot enumerate trash entries, the result says automatic location failed and to restore manually from the system trash, restore lists keep only confirmable receipts, and nothing is permanently deleted or overwritten.
+
 ## Verification
 
 Run the [P0 check script](./scripts/check-p0.sh) in a regular user session. Window smoke tests additionally need xvfb, xauth, and x11-utils, using an isolated virtual display and closing the test window on exit.
@@ -130,6 +136,8 @@ scripts/check-p2.sh
 python3 scripts/check-trash.py
 # Isolated verification of scheduling and reports; does not touch actual user timers
 python3 scripts/check-p5.py
+# Requires flatpak; checks the Flatpak bundle's sandbox behavior in a regular user account
+scripts/check-flatpak.sh target/dist/diskcleaner_0.1.0_x86_64.flatpak
 ```
 
 The scripts run format checks, Clippy, workspace tests, locked build, dependency tree, and dynamic link checks, and verify CLI startup without a display and a visible GTK window.
