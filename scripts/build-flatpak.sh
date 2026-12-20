@@ -84,7 +84,8 @@ fi
 echo "构建版本: $version"
 arch=$(uname -m)
 stage=target/flatpak
-rm -rf -- "$stage/src" "$stage/build" "$stage/repo" "$stage/$id.yml"
+state=$stage/state
+rm -rf -- "$stage/src" "$stage/build" "$stage/repo" "$stage/state" "$stage/$id.yml"
 mkdir -p "$stage/src"
 # Stage the files needed by the build only; never target/, .git or local docs.
 cp -R Cargo.toml Cargo.lock rust-toolchain.toml crates packaging "$stage/src/"
@@ -98,7 +99,12 @@ replace-with = "vendored-sources"
 directory = "vendor"
 EOF
 cp "$manifest" "$stage/$id.yml"
-flatpak-builder --force-clean --repo "$stage/repo" --default-branch=stable \
+# rofiles-fuse mounts can fail in restricted environments (fusermount busy or
+# permission denied), so use read-only hardlinked copies instead of FUSE.
+# Keep state under target/flatpak so a failed run never leaves a broken cache
+# outside the build directory; it is recreated on every run.
+flatpak-builder --force-clean --disable-rofiles-fuse \
+    --state-dir="$state" --repo "$stage/repo" --default-branch=stable \
     "$stage/build" "$stage/$id.yml"
 mkdir -p "$out"
 name="diskcleaner_${version}_${arch}.flatpak"
