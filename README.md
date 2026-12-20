@@ -117,7 +117,7 @@ target/debug/diskcleaner-cli schedule disable
 
 ## deb 安装包
 
-P6 的 amd64 候选包在 Ubuntu 22.04 上构建。参见[安装、卸载、兼容矩阵及性能记录](./docs/p6-release.md)。不要把容器中的 X11、Wayland 测试视作 GNOME/KDE 完整兼容性认证。
+目前提供在 Ubuntu 22.04 上构建的 amd64 候选包 `diskcleaner_0.1.0_amd64.deb`。校验后用 `sudo apt install ./diskcleaner_0.1.0_amd64.deb` 安装，升级时用同样方式安装新版。卸载前在用户会话执行 `diskcleaner-cli schedule disable`，再执行 `sudo apt remove diskcleaner`；用户目录内的配置、历史和报告不会被删除。包内会安装系统助手，但不会以 root 启动 GUI，也不默认启用定时任务。已在干净的 Ubuntu 22.04、Debian 12 容器验证安装、升级和卸载；不要把容器中的 X11、Wayland 测试视作 GNOME/KDE 完整兼容性认证。
 
 ## 验证
 
@@ -132,4 +132,4 @@ python3 scripts/check-trash.py
 python3 scripts/check-p5.py
 ```
 
-脚本执行格式检查、Clippy、工作区测试、锁定构建、依赖树和动态链接检查，并验证 CLI 无显示启动、GTK 窗口可见。详细范围见[设计规范](./docs/design.md)和[阶段计划](./docs/development-plan.md)。
+脚本执行格式检查、Clippy、工作区测试、锁定构建、依赖树和动态链接检查，并验证 CLI 无显示启动、GTK 窗口可见。

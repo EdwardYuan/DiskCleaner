@@ -117,7 +117,7 @@ The timer depends on a systemd user session and a stable CLI path. Only one inst
 
 ## deb packages
 
-The P6 amd64 candidate package is built on Ubuntu 22.04. See the [installation, uninstallation, compatibility matrix, and performance record](./docs/p6-release.md). Do not treat X11 and Wayland tests in containers as full GNOME/KDE compatibility certification.
+An amd64 candidate package `diskcleaner_0.1.0_amd64.deb` is built on Ubuntu 22.04. Verify its checksum, then install with `sudo apt install ./diskcleaner_0.1.0_amd64.deb`; upgrade the same way with a newer package. Before uninstalling, run `diskcleaner-cli schedule disable` in the user session, then `sudo apt remove diskcleaner`. Configuration, history, and reports in user directories are not removed. The package installs the system helper but never starts the GUI as root and does not enable a scheduled task by default. Installation, upgrade, and uninstallation were verified in clean Ubuntu 22.04 and Debian 12 containers; do not treat X11 and Wayland tests in containers as full GNOME/KDE compatibility certification.
 
 ## Verification
 
@@ -132,4 +132,4 @@ python3 scripts/check-trash.py
 python3 scripts/check-p5.py
 ```
 
-The scripts run format checks, Clippy, workspace tests, locked build, dependency tree, and dynamic link checks, and verify CLI startup without a display and a visible GTK window. See the [design specification](./docs/design.md) and [phase plan](./docs/development-plan.md) for details.
+The scripts run format checks, Clippy, workspace tests, locked build, dependency tree, and dynamic link checks, and verify CLI startup without a display and a visible GTK window.
