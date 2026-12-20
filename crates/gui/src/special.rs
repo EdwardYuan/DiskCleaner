@@ -66,8 +66,13 @@ impl Ui {
         let notebook = gtk::Notebook::builder().vexpand(true).hexpand(true).build();
         for (category, items) in pages {
             let tab = gtk::Label::new(Some(category.label()));
-            if category == Category::GoMod {
-                let page = gomod_page(&dialog, self.tx.clone(), self.basket.revision, items);
+            let batch = match category {
+                Category::GoMod => Some(Batch::GoMod),
+                Category::Flatpak => Some(Batch::Flatpak),
+                _ => None,
+            };
+            if let Some(batch) = batch {
+                let page = batch_page(&dialog, self.tx.clone(), self.basket.revision, batch, items);
                 notebook.append_page(&page, Some(&tab));
                 continue;
             }
@@ -200,6 +205,35 @@ impl Ui {
             emit(&tx, Event::Completed(text, vec![], None))
         });
     }
+    pub(super) fn run_flatpak(&mut self, items: Vec<Candidate>) {
+        self.invalidate();
+        self.basket.busy = true;
+        self.cancel.set_visible(true);
+        self.status.set_text(t(
+            "正在核对并卸载所选的 Flatpak 运行时…",
+            "Validating and removing the selected Flatpak runtimes…",
+        ));
+        let (tx, stop) = (self.tx.clone(), self.stop.clone());
+        thread::spawn(move || {
+            let report = special::execute_flatpak(items, &stop);
+            let mut text = String::new();
+            for (name, result) in report {
+                let name = flatpak_label(&name);
+                match result {
+                    Ok(()) => {
+                        let _ = writeln!(text, "{}", trf!("已卸载 {}", "Removed {}", name));
+                    }
+                    Err(e) => {
+                        let _ = writeln!(text, "{}", trf!("失败 {}：{}", "Failed {}: {}", name, e));
+                    }
+                }
+            }
+            if text.is_empty() {
+                text = t("未选择任何 Flatpak 运行时", "No Flatpak runtimes selected").into();
+            }
+            emit(&tx, Event::Completed(text, vec![], None))
+        });
+    }
     pub(super) fn run_special(&mut self, item: Candidate) {
         self.invalidate();
         self.basket.busy = true;
@@ -228,13 +262,148 @@ impl Ui {
     }
 }
 
-/// Go module cache page: check packages, add them to the cleanup list, then clean
-/// the list after one explicit confirmation. Deletion happens only after the
-/// dialog closes and the background thread re-verifies every package.
-fn gomod_page(
+/// Tabs that pick several entries at once: Go modules and Flatpak runtimes.
+#[derive(Clone, Copy)]
+enum Batch {
+    GoMod,
+    Flatpak,
+}
+
+/// Copy and event of a batch tab, so the list and confirmation flow stays in
+/// one place instead of being duplicated per rule.
+impl Batch {
+    fn header(self, items: &[Candidate]) -> String {
+        match self {
+            Self::GoMod => {
+                let root = items
+                    .first()
+                    .and_then(|item| item.gomod_root())
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default();
+                trf!(
+                    "Go 模块缓存：{}\n共 {} 个包 · 勾选后点「加入清理项」，再点「清理」",
+                    "Go module cache: {}\n{} packages · check items, choose \"Add to cleanup list\", then \"Clean\"",
+                    root,
+                    items.len()
+                )
+            }
+            Self::Flatpak => trf!(
+                "Flatpak 未使用运行时：{} 个\n勾选后点「加入清理项」，再点「清理」；按精确引用卸载，不删除应用数据",
+                "Unused Flatpak runtimes: {}\nCheck items, choose \"Add to cleanup list\", then \"Clean\"; uninstalls by exact reference and keeps application data",
+                items.len()
+            ),
+        }
+    }
+    fn row(self, item: &Candidate) -> String {
+        match self {
+            Self::GoMod => format!(
+                "{} · {}",
+                item.target(),
+                bytes(item.size().unwrap_or_default())
+            ),
+            Self::Flatpak => flatpak_label(item.target()),
+        }
+    }
+    fn target(self, item: &Candidate) -> String {
+        match self {
+            Self::GoMod => item.target().to_owned(),
+            Self::Flatpak => flatpak_label(item.target()),
+        }
+    }
+    fn empty_status(self) -> &'static str {
+        match self {
+            Self::GoMod => t("清理项：0 个包", "Cleanup list: 0 packages"),
+            Self::Flatpak => t("清理项：0 个运行时", "Cleanup list: 0 runtimes"),
+        }
+    }
+    fn hint_check(self) -> &'static str {
+        match self {
+            Self::GoMod => t("请先勾选要清理的包", "Check the packages to clean first"),
+            Self::Flatpak => t(
+                "请先勾选要清理的运行时",
+                "Check the runtimes to clean first",
+            ),
+        }
+    }
+    fn hint_duplicate(self) -> &'static str {
+        match self {
+            Self::GoMod => t(
+                "所选包已在清理项中",
+                "The selected packages are already in the cleanup list",
+            ),
+            Self::Flatpak => t(
+                "所选运行时已在清理项中",
+                "The selected runtimes are already in the cleanup list",
+            ),
+        }
+    }
+    fn status(self, count: usize, total: u128, added: usize) -> String {
+        match self {
+            Self::GoMod => trf!(
+                "清理项：{} 个包 · {}（本次加入 {} 个）",
+                "Cleanup list: {} packages · {} ({} added now)",
+                count,
+                bytes(total),
+                added
+            ),
+            Self::Flatpak => trf!(
+                "清理项：{} 个运行时（本次加入 {} 个）",
+                "Cleanup list: {} runtimes ({} added now)",
+                count,
+                added
+            ),
+        }
+    }
+    fn confirm_title(self) -> &'static str {
+        match self {
+            Self::GoMod => t("确认清理 Go 模块", "Confirm Go module cleanup"),
+            Self::Flatpak => t("确认清理 Flatpak 运行时", "Confirm Flatpak runtime cleanup"),
+        }
+    }
+    fn confirm_text(self, chosen: &[Candidate]) -> String {
+        let mut text = match self {
+            Self::GoMod => trf!(
+                "确认删除以下 {} 个 Go 模块（共 {}）？\n删除不可恢复，之后构建时会按需重新下载。\n\n",
+                "Delete the following {} Go modules ({} total)?\nDeletion is irreversible; they will be downloaded again when needed.\n\n",
+                chosen.len(),
+                bytes(chosen.iter().filter_map(|item| item.size()).sum())
+            ),
+            Self::Flatpak => trf!(
+                "确认卸载以下 {} 个 Flatpak 运行时？\n卸载不可恢复，需要时会重新下载；应用数据不受影响。\n\n",
+                "Uninstall the following {} Flatpak runtimes?\nUninstalling is irreversible; they will be downloaded again when needed. Application data is untouched.\n\n",
+                chosen.len()
+            ),
+        };
+        for item in chosen {
+            let _ = writeln!(text, "{}", self.target(item));
+        }
+        text
+    }
+    fn event(self, revision: u64, chosen: Vec<Candidate>) -> Event {
+        match self {
+            Self::GoMod => Event::SpecialGoMod(revision, chosen),
+            Self::Flatpak => Event::SpecialFlatpak(revision, chosen),
+        }
+    }
+}
+
+/// Runtime reference with its install scope, localized for display.
+fn flatpak_label(target: &str) -> String {
+    match target.split_once(' ') {
+        Some(("user", reference)) => format!("{} · {reference}", t("用户", "User")),
+        Some(("system", reference)) => format!("{} · {reference}", t("系统", "System")),
+        _ => target.to_owned(),
+    }
+}
+
+/// Check entries, add them to the cleanup list, then clean the list after one
+/// explicit confirmation. Removal happens only after the dialog closes and the
+/// background thread re-verifies every entry.
+fn batch_page(
     dialog: &gtk::Dialog,
     tx: Sender<Event>,
     revision: u64,
+    batch: Batch,
     items: Vec<Candidate>,
 ) -> gtk::Box {
     let page = gtk::Box::new(Vertical, 10);
@@ -243,35 +412,14 @@ fn gomod_page(
     }
     page.set_vexpand(true);
     page.set_hexpand(true);
-    let root = items
-        .first()
-        .and_then(|item| item.gomod_root())
-        .map(|p| p.display().to_string())
-        .unwrap_or_default();
-    let header = label(&trf!(
-        "Go 模块缓存：{}\n共 {} 个包 · 勾选后点「加入清理项」，再点「清理」",
-        "Go module cache: {}\n{} packages · check items, choose \"Add to cleanup list\", then \"Clean\"",
-        root,
-        items.len()
-    ));
+    let header = label(&batch.header(&items));
     header.set_wrap(true);
     header.set_wrap_mode(gtk::pango::WrapMode::Char);
     header.set_selectable(true);
     page.append(&header);
 
     let items = Rc::new(items);
-    let base: Rc<Vec<String>> = Rc::new(
-        items
-            .iter()
-            .map(|item| {
-                format!(
-                    "{} · {}",
-                    item.target(),
-                    bytes(item.size().unwrap_or_default())
-                )
-            })
-            .collect(),
-    );
+    let base: Rc<Vec<String>> = Rc::new(items.iter().map(|item| batch.row(item)).collect());
     let texts: Vec<&str> = base.iter().map(String::as_str).collect();
     let labels = gtk::StringList::new(&texts);
     let selection = gtk::NoSelection::new(Some(labels.clone()));
@@ -341,7 +489,7 @@ fn gomod_page(
     page.append(&scroll(&list));
 
     let footer = gtk::Box::new(Horizontal, 8);
-    let status = label(t("清理项：0 个包", "Cleanup list: 0 packages"));
+    let status = label(batch.empty_status());
     status.set_hexpand(true);
     status.add_css_class("dim-label");
     footer.append(&status);
@@ -364,20 +512,11 @@ fn gomod_page(
             let Some(owner) = parent.upgrade() else {
                 return;
             };
-            let total: u128 = chosen.iter().filter_map(|item| item.size()).sum();
-            let mut text = trf!(
-                "确认删除以下 {} 个 Go 模块（共 {}）？\n删除不可恢复，之后构建时会按需重新下载。\n\n",
-                "Delete the following {} Go modules ({} total)?\nDeletion is irreversible; they will be downloaded again when needed.\n\n",
-                chosen.len(),
-                bytes(total)
-            );
-            for item in &chosen {
-                let _ = writeln!(text, "{}", item.target());
-            }
+            let text = batch.confirm_text(&chosen);
             let confirm = gtk::Dialog::builder()
                 .transient_for(&owner)
                 .modal(true)
-                .title(t("确认清理 Go 模块", "Confirm Go module cleanup"))
+                .title(batch.confirm_title())
                 .default_width(680)
                 .default_height(390)
                 .build();
@@ -397,7 +536,7 @@ fn gomod_page(
                 d.close();
                 if r == gtk::ResponseType::Accept {
                     owner.close();
-                    emit(&tx, Event::SpecialGoMod(revision, chosen.clone()))
+                    emit(&tx, batch.event(revision, chosen.clone()))
                 }
             });
             confirm.present();
@@ -417,7 +556,7 @@ fn gomod_page(
                 .into_iter()
                 .collect();
             if picked.is_empty() {
-                status.set_text(t("请先勾选要清理的包", "Check the packages to clean first"));
+                status.set_text(batch.hint_check());
                 return;
             }
             let mut newly = Vec::new();
@@ -430,10 +569,7 @@ fn gomod_page(
                 }
             }
             if newly.is_empty() {
-                status.set_text(t(
-                    "所选包已在清理项中",
-                    "The selected packages are already in the cleanup list",
-                ));
+                status.set_text(batch.hint_duplicate());
                 return;
             }
             let added = newly.len();
@@ -453,13 +589,7 @@ fn gomod_page(
                     .sum();
                 (waiting.len(), total)
             };
-            status.set_text(&trf!(
-                "清理项：{} 个包 · {}（本次加入 {} 个）",
-                "Cleanup list: {} packages · {} ({} added now)",
-                count,
-                bytes(total),
-                added
-            ));
+            status.set_text(&batch.status(count, total, added));
             clean.set_sensitive(true);
         });
     }

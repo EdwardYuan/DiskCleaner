@@ -157,6 +157,50 @@ fn flatpak_sandbox_reports_host_only_scopes_as_unavailable() {
 }
 
 #[test]
+fn flatpak_cleanup_gets_its_own_tab() {
+    assert_eq!(Snap.category(), Category::Snap);
+    assert_eq!(Flatpak.category(), Category::Flatpak);
+    assert_ne!(Snap.category(), Flatpak.category());
+    assert!(Category::Snap.label().contains("Snap"));
+    assert!(Category::Flatpak.label().contains("Flatpak"));
+    let mut result = Inventory::default();
+    commands::discover(
+        &Fake::default(),
+        &AtomicBool::new(false),
+        false,
+        &mut result,
+    );
+    let flatpak = result
+        .candidates
+        .iter()
+        .find(|item| item.rule == Flatpak)
+        .unwrap();
+    assert_eq!(flatpak.rule().category(), Category::Flatpak);
+    let snap = result
+        .candidates
+        .iter()
+        .find(|item| item.rule == Snap)
+        .unwrap();
+    assert_eq!(snap.rule().category(), Category::Snap);
+}
+
+#[test]
+fn flatpak_batch_rejects_other_rules() {
+    let item = Candidate {
+        paths: Default::default(),
+        rule: Snap,
+        target: "foo 1.0".into(),
+        bytes: None,
+        version: String::new(),
+        action: Action::Tool,
+    };
+    let report = execute_flatpak(vec![item], &AtomicBool::new(false));
+    assert_eq!(report.len(), 1);
+    assert_eq!(report[0].0, "foo 1.0");
+    assert!(report[0].1.is_err());
+}
+
+#[test]
 fn postcheck_timeout_does_not_repeat_a_destructive_call() {
     for rule in [Flatpak, Container, Volume, Builder, Image, Snap] {
         let r = Fake {

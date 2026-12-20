@@ -191,7 +191,8 @@ impl Rule {
             Font => Category::SystemCache,
             Apt => Category::AptCache,
             Journal => Category::SystemLog,
-            Snap | Flatpak => Category::Packages,
+            Snap => Category::Snap,
+            Flatpak => Category::Flatpak,
             Builder => Category::DockerCache,
             Container | Image | Volume => Category::DockerUnused,
         }
@@ -206,7 +207,8 @@ pub enum Category {
     SystemCache,
     AptCache,
     SystemLog,
-    Packages,
+    Snap,
+    Flatpak,
     DockerCache,
     DockerUnused,
 }
@@ -219,7 +221,8 @@ impl Category {
             Self::SystemCache => t("系统缓存", "System cache"),
             Self::AptCache => t("APT 缓存", "APT cache"),
             Self::SystemLog => t("系统日志", "System logs"),
-            Self::Packages => t("软件包", "Packages"),
+            Self::Snap => t("Snap 修订", "Snap revisions"),
+            Self::Flatpak => t("Flatpak 运行时", "Flatpak runtimes"),
             Self::DockerCache => t("Docker 缓存", "Docker cache"),
             Self::DockerUnused => t("Docker 废弃数据", "Docker unused data"),
         }
@@ -429,6 +432,26 @@ pub fn execute_gomod(
     stop: &AtomicBool,
 ) -> Vec<(String, Result<(), String>)> {
     gomod::execute(items, protected, stop)
+}
+/// Uninstall the given unused Flatpak runtimes one at a time. Each target is
+/// re-verified against libflatpak before its uninstall is issued; other rules
+/// are rejected so a mixed cleanup list can never reach this entry point.
+pub fn execute_flatpak(
+    items: Vec<Candidate>,
+    stop: &AtomicBool,
+) -> Vec<(String, Result<(), String>)> {
+    items
+        .into_iter()
+        .map(|item| {
+            let name = item.target().to_owned();
+            let result = if item.rule == Flatpak {
+                execute(item, &[], stop).map(|_| ())
+            } else {
+                Err(t("不支持此操作", "Unsupported operation").into())
+            };
+            (name, result)
+        })
+        .collect()
 }
 pub use cache::check_browser;
 pub(crate) use cache::scheduled_thumbnails;

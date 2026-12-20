@@ -75,7 +75,7 @@ target/debug/diskcleaner-cli special --files-only .
 | 浏览器 | 仅识别 Firefox、Chromium 和 Chrome 标准配置中的特定缓存文件。检测到浏览器运行时跳过。 |
 | 项目 | target、build、dist 和 node_modules 仅列出，不作为自动清理项。 |
 | Docker | 仅访问本机默认套接字。退出容器、悬空镜像、未引用的本地卷和默认 Buildx 可回收缓存按 ID 或名称单独确认。卷可能包含唯一副本。 |
-| Flatpak | 通过可选的系统 Python GI 和 gir1.2-flatpak-1.0 调用 libflatpak 查询用户及系统未使用运行时，按精确引用处理，不删除应用数据。 |
+| Flatpak | 独立「Flatpak 运行时」页签：通过可选的系统 Python GI 和 gir1.2-flatpak-1.0 调用 libflatpak 查询用户及系统未使用运行时，勾选后点「加入清理项」，再点「清理」确认后按精确引用卸载，不删除应用数据。 |
 | 系统助手 | 仅处理 APT 下载目录的 deb 包、停用的 Snap 修订、生成的 Fontconfig 索引和至少 30 天的持久化 system 归档日志。系统操作不可恢复。 |
 
 系统助手是可选组件。开发构建不自动安装或提权；应用检测到 root 持有且不可被普通用户改写的助手后，才可通过 pkexec 请求单次授权。不要以 root 启动 GUI。管理员在审查代码后可按需部署：

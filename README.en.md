@@ -75,7 +75,7 @@ Optional directories are used only to identify project build outputs and depende
 | Browsers | Recognizes only specific cache files in standard Firefox, Chromium, and Chrome profiles. Skips when a browser is running. |
 | Projects | target, build, dist, and node_modules are listed only, not automatically cleaned. |
 | Docker | Accesses only the local default socket. Exited containers, dangling images, unreferenced local volumes, and default Buildx reclaimable cache are confirmed individually by ID or name. Volumes may contain the only copy. |
-| Flatpak | Queries unused user and system runtimes of libflatpak via optional system Python GI and gir1.2-flatpak-1.0, handled by exact reference, and does not delete application data. |
+| Flatpak | Own "Flatpak runtimes" tab: queries unused user and system runtimes of libflatpak via optional system Python GI and gir1.2-flatpak-1.0; check runtimes, choose "Add to cleanup list", then "Clean" and confirm to uninstall by exact reference without deleting application data. |
 | System helper | Handles only deb packages in the APT download directory, disabled Snap revisions, generated Fontconfig indexes, and persistent system archive logs at least 30 days old. System operations are irreversible. |
 
 The system helper is an optional component. Development builds do not install or elevate automatically; only after the app detects a helper owned by root and not writable by regular users can it request single-use authorization via pkexec. Do not start the GUI as root. Administrators may deploy it on demand after reviewing the code:
