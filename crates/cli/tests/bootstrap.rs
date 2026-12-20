@@ -77,6 +77,39 @@ fn headless_checks() {
 }
 
 #[test]
+fn help_and_messages_follow_system_language() {
+    let en = cli().arg("--help").output().unwrap();
+    assert!(en.status.success());
+    assert!(String::from_utf8_lossy(&en.stdout).contains("Usage:"));
+    assert!(!String::from_utf8_lossy(&en.stdout).contains("用法"));
+
+    let zh = cli()
+        .env("LANG", "zh_CN.UTF-8")
+        .arg("--help")
+        .output()
+        .unwrap();
+    assert!(zh.status.success());
+    assert!(String::from_utf8_lossy(&zh.stdout).contains("用法:"));
+    assert!(!String::from_utf8_lossy(&zh.stdout).contains("Usage:"));
+
+    let zh_error = cli()
+        .env("LC_ALL", "zh_CN.UTF-8")
+        .arg("--bad")
+        .output()
+        .unwrap();
+    assert_eq!(zh_error.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&zh_error.stderr).contains("参数错误"));
+
+    let en_error = cli()
+        .env("LANG", "en_US.UTF-8")
+        .arg("--bad")
+        .output()
+        .unwrap();
+    assert_eq!(en_error.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&en_error.stderr).contains("Invalid arguments"));
+}
+
+#[test]
 fn isolated_effects_and_raw_paths() {
     let mut env = Sandbox::new();
     for name in ["../escape", "/outside", "nested/file"] {
@@ -248,7 +281,7 @@ fn cli_reports_partial_and_invalid_requests() {
     );
     let volumes = cli().arg("mounts").output().unwrap();
     assert!(volumes.status.success());
-    assert!(String::from_utf8_lossy(&volumes.stdout).contains("用户可用"));
+    assert!(String::from_utf8_lossy(&volumes.stdout).contains("Available(B)"));
 }
 
 use diskcleaner_core::{Filter, Snapshot};
@@ -476,10 +509,10 @@ fn history_cli_round_trip() {
     };
     run(&["scan", "data"]);
     assert!(!env.root.join(".local").exists());
-    assert!(run(&["scan", "--save", "data"]).contains("快照 #1"));
+    assert!(run(&["scan", "--save", "data"]).contains("Snapshot #1"));
     fs::write(input.join("note.txt"), "more content").unwrap();
     run(&["scan", "--save", "data"]);
-    assert!(run(&["history", "diff", "1", "2"]).contains("大小变化"));
+    assert!(run(&["history", "diff", "1", "2"]).contains("Size changed"));
     for name in ["out.csv", "out.json", "out.html"] {
         run(&["history", "export", "2", name]);
         assert!(
@@ -488,7 +521,7 @@ fn history_cli_round_trip() {
                 .contains("note.txt")
         );
     }
-    assert!(run(&["history", "clear", "--confirm"]).contains("2 个快照"));
+    assert!(run(&["history", "clear", "--confirm"]).contains("Cleared 2 snapshots"));
     assert!(run(&["history"]).trim().is_empty());
-    assert!(run(&["schedule", "status"]).contains("未授权"));
+    assert!(run(&["schedule", "status"]).contains("No scheduled task is authorized"));
 }

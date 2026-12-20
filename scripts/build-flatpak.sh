@@ -10,15 +10,15 @@
 # 使用 src/vendor 离线构建，不访问网络。
 #
 # 用法: scripts/build-flatpak.sh [版本号] [输出目录]
-# 构建前输出上次构建版本号并交互询问本次构建版本号（也可传入版本号跳过输入），
-# 构建成功后把本次版本号写回本脚本的 last_version，供下次构建显示。
+# 构建前从输出目录的 last_version 读取并输出上次构建版本号，
+# 交互询问本次构建版本号（也可传入版本号跳过输入），
+# 构建成功后把本次版本号写回该文件，供下次构建显示。
 set -eu
-self=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/$(basename -- "$0")
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 cd "$root"
-# 上次构建版本号（构建成功后由本脚本自动更新，请保留这一行）
-last_version=0.1.3
 out=${2:-target/dist}
+# 上次构建版本号（构建成功后由本脚本自动更新）
+version_file="$out/last_version"
 id=io.diskcleaner.DiskCleaner
 manifest=packaging/flatpak/$id.yml
 valid_version() {
@@ -28,7 +28,7 @@ valid_version() {
     return 0
 }
 read_last_version() {
-    value=$(sed -n 's/^last_version=\(.*\)$/\1/p' "$self" | head -n 1)
+    value=$(sed -n '1p' "$version_file" 2>/dev/null || true)
     if [ -n "$value" ] && valid_version "$value"; then
         printf '%s' "$value"
         return
@@ -41,10 +41,10 @@ read_last_version() {
     fi
 }
 update_last_version() {
-    tmp="$self.new"
-    sed "s/^last_version=.*/last_version=$1/" "$self" > "$tmp"
-    chmod --reference="$self" "$tmp" 2>/dev/null || chmod 0755 "$tmp"
-    mv -f "$tmp" "$self"
+    mkdir -p "$out"
+    tmp="$version_file.new"
+    printf '%s\n' "$1" > "$tmp"
+    mv -f "$tmp" "$version_file"
 }
 for tool in flatpak flatpak-builder cargo; do
     if ! command -v "$tool" >/dev/null 2>&1; then

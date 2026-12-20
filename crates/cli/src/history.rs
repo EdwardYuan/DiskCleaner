@@ -1,3 +1,4 @@
+use diskcleaner_core::trf;
 use diskcleaner_linux::{
     history::{Result, Store},
     schedule,
@@ -30,17 +31,21 @@ fn apply(args: &[OsString]) -> Result<String> {
         }
         [cmd, sub, x, file] if cmd == "history" && sub == "export" => {
             Store::open()?.export(id(x)?, Path::new(file))?;
-            Ok(format!("已导出 {file:?}"))
+            Ok(trf!("已导出 {:?}", "Exported {:?}", file).into())
         }
-        [cmd, sub, yes] if cmd == "history" && sub == "clear" && yes == "--confirm" => Ok(format!(
+        [cmd, sub, yes] if cmd == "history" && sub == "clear" && yes == "--confirm" => Ok(trf!(
             "已清除 {} 个快照，保留已导出文件",
+            "Cleared {} snapshots, exported files kept",
             Store::open()?.clear()?
-        )),
-        [cmd] if cmd == "scheduled-run" => Ok(format!("已生成 {:?}", schedule::run()?)),
+        )
+        .into()),
+        [cmd] if cmd == "scheduled-run" => {
+            Ok(trf!("已生成 {:?}", "Generated {:?}", schedule::run()?).into())
+        }
         [cmd, sub] if cmd == "schedule" && sub == "status" => schedule::status(),
         [cmd, sub] if cmd == "schedule" && sub == "disable" => {
             schedule::disable()?;
-            Ok("已禁用".into())
+            Ok(diskcleaner_core::i18n::t("已禁用", "Disabled").into())
         }
         [cmd, sub, time, root, opts @ ..]
             if cmd == "schedule"
@@ -50,11 +55,16 @@ fn apply(args: &[OsString]) -> Result<String> {
             schedule::set(
                 &std::env::current_exe()?,
                 Path::new(root),
-                time.to_str().ok_or("时间无效")?,
+                time.to_str()
+                    .ok_or_else(|| trf!("时间无效", "Invalid time"))?,
                 !opts.is_empty(),
             )?;
             schedule::status()
         }
-        _ => Err("无效历史或定时参数，请查看 --help".into()),
+        _ => Err(trf!(
+            "无效历史或定时参数，请查看 --help",
+            "Invalid history or schedule arguments, see --help"
+        )
+        .into()),
     }
 }

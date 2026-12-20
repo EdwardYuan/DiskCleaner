@@ -1,16 +1,16 @@
 #!/bin/sh
 # Run in the oldest supported build environment (Ubuntu 22.04).
-# 构建前输出上次构建版本号并交互询问本次构建版本号（也可传入版本号跳过输入），
-# 构建成功后把本次版本号写回本脚本的 last_version，供下次构建显示：
+# 构建前从输出目录的 last_version 读取并输出上次构建版本号，
+# 交互询问本次构建版本号（也可传入版本号跳过输入），
+# 构建成功后把本次版本号写回该文件，供下次构建显示：
 #   scripts/build-deb.sh [版本号] [输出目录]
 set -eu
-# 上次构建版本号（构建成功后由本脚本自动更新，请保留这一行）
-last_version=0.1.3
-self=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/$(basename -- "$0")
 out=${2:-target/dist}
+# 上次构建版本号（构建成功后由本脚本自动更新）
+version_file="$out/last_version"
 
 read_last_version() {
-    value=$(sed -n 's/^last_version=\(.*\)$/\1/p' "$self" | head -n 1)
+    value=$(sed -n '1p' "$version_file" 2>/dev/null || true)
     if [ -n "$value" ] && dpkg --validate-version "$value" 2>/dev/null; then
         printf '%s' "$value"
         return
@@ -24,10 +24,10 @@ read_last_version() {
 }
 
 update_last_version() {
-    tmp="$self.new"
-    sed "s/^last_version=.*/last_version=$1/" "$self" > "$tmp"
-    chmod --reference="$self" "$tmp" 2>/dev/null || chmod 0755 "$tmp"
-    mv -f "$tmp" "$self"
+    mkdir -p "$out"
+    tmp="$version_file.new"
+    printf '%s\n' "$1" > "$tmp"
+    mv -f "$tmp" "$version_file"
 }
 
 previous=$(read_last_version)
