@@ -29,6 +29,13 @@ if ! flatpak info --user --show-permissions "$id" | grep -q 'filesystems=.*host'
 fi
 run() { flatpak run --command=diskcleaner-cli "$id" "$@"; }
 
+# 0) 包内不安装系统助手，不存在提权路径。
+if flatpak run --command=sh "$id" -c \
+    'test -e /app/bin/diskcleaner-helper || test -e /app/libexec/diskcleaner-helper'; then
+    echo "Flatpak 包内不应安装系统助手" >&2
+    exit 1
+fi
+
 # 1) 沙箱内不提供系统助手与宿主工具，只列出原因。
 run special >"$work/special.out" 2>"$work/special.err"
 for code in apt.v1 snap.v1 flatpak.v1 font.v1 journal.v1; do

@@ -1,5 +1,6 @@
 //! Read-only planning and validation. The caller supplies the recycle-only backend.
 use crate::{
+    Mount,
     duplicates::{Duplicates, equal, same},
     mounts,
 };
@@ -235,6 +236,34 @@ fn verify(s: &Snapshot, i: usize) -> Result<(), String> {
     }
     Ok(())
 }
+/// A path is cleaned only on the root filesystem, on a whole-filesystem mount, or
+/// on a self-bind mount whose source equals its mount point (for example the
+/// `--filesystem=host` bind of `/home` onto `/home` inside a Flatpak sandbox).
+/// Bind mounts of arbitrary subtrees and the same subtree exposed twice are refused.
+fn mount_allows_cleanup(table: &[Mount], recorded: u64, path: &Path) -> Result<(), String> {
+    let mount = table
+        .iter()
+        .filter(|m| path.starts_with(&m.path))
+        .max_by_key(|m| m.path.as_os_str().len())
+        .ok_or(t("挂载点消失", "Mount point disappeared"))?;
+    let whole_filesystem = mount.root == Path::new("/") || mount.root == mount.path;
+    if mount.id != recorded
+        || mount.virtual_fs()
+        || (mount.path != Path::new("/")
+            && (!whole_filesystem
+                || table.iter().any(|other| {
+                    other.id != mount.id && other.root == mount.root && other.device == mount.device
+                })))
+        || table.iter().any(|m| m.path.starts_with(path))
+    {
+        return Err(t(
+            "挂载点变化或受保护",
+            "The mount point changed or is protected",
+        )
+        .into());
+    }
+    Ok(())
+}
 impl CleanupPlan {
     /// Freeze the entire selection, coalescing children covered by an explicitly chosen directory.
     pub fn freeze(
@@ -343,29 +372,7 @@ impl CleanupPlan {
     }
     fn validate(&self, root: usize, c: &AtomicBool) -> Result<(), String> {
         let table = mounts().map_err(|e| e.to_string())?;
-        let path = self.snap.path(root);
-        let mount = table
-            .iter()
-            .filter(|m| path.starts_with(&m.path))
-            .max_by_key(|m| m.path.as_os_str().len())
-            .ok_or(t("挂载点消失", "Mount point disappeared"))?;
-        if mount.id != self.snap.nodes()[root].mount
-            || mount.virtual_fs()
-            || (mount.path != Path::new("/")
-                && (mount.root != Path::new("/")
-                    || table.iter().any(|other| {
-                        other.id != mount.id
-                            && other.root == mount.root
-                            && other.device == mount.device
-                    })))
-            || table.iter().any(|m| m.path.starts_with(&path))
-        {
-            return Err(t(
-                "挂载点变化或受保护",
-                "The mount point changed or is protected",
-            )
-            .into());
-        }
+        mount_allows_cleanup(&table, self.snap.nodes()[root].mount, &self.snap.path(root))?;
         let mut counts = HashMap::<usize, usize>::new();
         for &i in &self.members[&root] {
             if c.load(Ordering::Relaxed) {
@@ -505,6 +512,67 @@ mod tests {
         let e = freeze_error("/var/lib/app", vec![], |_| {});
         assert!(e.contains("系统目录"), "{e}");
         assert!(!e.contains("扫描不完整"), "{e}");
+    }
+
+    fn mount(id: u64, path: &str, root: &str, device: &[u8], filesystem: &str) -> Mount {
+        Mount {
+            id,
+            path: path.into(),
+            root: root.into(),
+            device: device.to_vec(),
+            filesystem: filesystem.into(),
+        }
+    }
+
+    #[test]
+    fn whole_filesystem_and_self_bind_mounts_are_accepted() {
+        // Own partition mounted at /home: mount root is "/".
+        let table = vec![
+            mount(1, "/", "/", b"0:1", "ext4"),
+            mount(2, "/home", "/", b"0:2", "ext4"),
+        ];
+        assert!(mount_allows_cleanup(&table, 2, Path::new("/home/user/a")).is_ok());
+        // Flatpak --filesystem=host binds /home onto /home: mount root equals mount point.
+        let table = vec![
+            mount(1, "/", "/", b"0:1", "ext4"),
+            mount(2, "/home", "/home", b"0:1", "ext4"),
+        ];
+        assert!(mount_allows_cleanup(&table, 2, Path::new("/home/user/a")).is_ok());
+    }
+
+    #[test]
+    fn subtree_binds_aliases_and_mount_changes_are_refused() {
+        // Bind of an arbitrary subtree at another path stays refused.
+        let table = vec![
+            mount(1, "/", "/", b"0:1", "ext4"),
+            mount(2, "/mnt/foo", "/data/foo", b"0:1", "ext4"),
+        ];
+        assert!(mount_allows_cleanup(&table, 2, Path::new("/mnt/foo/a")).is_err());
+        // The same subtree visible at two paths stays refused.
+        let table = vec![
+            mount(1, "/", "/", b"0:1", "ext4"),
+            mount(2, "/home", "/home", b"0:1", "ext4"),
+            mount(3, "/run/host/home", "/home", b"0:1", "ext4"),
+        ];
+        assert!(mount_allows_cleanup(&table, 2, Path::new("/home/user/a")).is_err());
+        // The recorded mount id changed since the scan.
+        let table = vec![
+            mount(1, "/", "/", b"0:1", "ext4"),
+            mount(2, "/home", "/home", b"0:1", "ext4"),
+        ];
+        assert!(mount_allows_cleanup(&table, 9, Path::new("/home/user/a")).is_err());
+        // A mount point exists inside the target path.
+        let table = vec![
+            mount(1, "/", "/", b"0:1", "ext4"),
+            mount(2, "/home/user/a/sub", "/", b"0:2", "ext4"),
+        ];
+        assert!(mount_allows_cleanup(&table, 1, Path::new("/home/user/a")).is_err());
+        // Virtual filesystems are never cleaned.
+        let table = vec![mount(1, "/", "/", b"0:1", "proc")];
+        assert!(mount_allows_cleanup(&table, 1, Path::new("/home/user/a")).is_err());
+        // A path with no covering mount is refused.
+        let table = vec![mount(1, "/mnt/data", "/", b"0:1", "ext4")];
+        assert!(mount_allows_cleanup(&table, 1, Path::new("/home/user/a")).is_err());
     }
 
     #[test]
