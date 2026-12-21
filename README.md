@@ -1,14 +1,14 @@
 # DiskCleaner
 
-[English](./README.en.md)
+[中文](./README.cn.md)
 
-Linux 原生磁盘分析工具。P5 支持 GTK4 可视化分析、内容查重、系统回收站、Linux 专项清理、历史对比和定时报告。普通文件只移入回收站；工具和系统专项操作可能不可恢复。
+A native Linux disk analysis tool. P5 supports GTK4 visual analysis, content deduplication, the system trash, Linux-specific cleanup, history comparison, and scheduled reports. Regular files are only moved to the trash; tool and system-specific operations may be irreversible.
 
-## 构建和运行
+## Build and run
 
-Ubuntu 22.04、Debian 12 的构建环境需要 Rust（通过 rustup 读取 [工具链配置](./rust-toolchain.toml)）、build-essential、pkg-config 和 libgtk-4-dev。只构建 CLI 不需要 GTK。首次构建需要获取锁定的 Rust 依赖；运行时不依赖网络。
+The build environment on Ubuntu 22.04 and Debian 12 requires Rust (reading the [toolchain configuration](./rust-toolchain.toml) via rustup), build-essential, pkg-config, and libgtk-4-dev. Building only the CLI does not need GTK. The first build fetches the locked Rust dependencies; runtime does not depend on the network.
 
-一键构建脚本 [`scripts/build.sh`](./scripts/build.sh) 会构建全部可执行文件；`--cli` 只构建命令行与系统助手（无需 GTK），`--release` 构建优化版。
+The one-click build script [`scripts/build.sh`](./scripts/build.sh) builds all executables; `--cli` builds only the command-line tool and system helper (no GTK needed), and `--release` builds an optimized version.
 
 ```sh
 cargo build --locked -p diskcleaner-cli
@@ -20,25 +20,25 @@ target/debug/diskcleaner-cli scan --exclude target .
 cargo run --locked -p diskcleaner-gui -- crates
 ```
 
-检查命令不遍历目录内容。退出码：0 可读或显示帮助，1 其他 I/O 错误，2 参数错误，3 路径不存在，4 拒绝访问。扫描另有 5（部分完成）、130（取消）。路径参数保留 Linux 原始字节。
+The check command does not traverse directory contents. Exit codes: 0 readable or help displayed, 1 other I/O error, 2 argument error, 3 path does not exist, 4 access denied. Scanning additionally has 5 (partially completed) and 130 (cancelled). Path arguments preserve raw Linux bytes.
 
-扫描默认跳过符号链接、特殊文件和嵌套挂载；用 --cross-mounts 进入非虚拟子挂载。排除项按现有路径指定，可重复，解析失败会停止扫描。Ctrl+C 取消。进度和错误写入标准错误，统计写入标准输出。
+Scanning skips symbolic links, special files, and nested mounts by default; use --cross-mounts to descend into non-virtual submounts. Exclusions are specified as existing paths, can be repeated, and a failed resolution stops the scan. Ctrl+C cancels. Progress and errors are written to standard error, statistics to standard output.
 
-排行按已分配字节降序，同值按原始路径排序。已分配表示磁盘占用：硬链接每条路径计入逻辑量，已分配空间只归属字节序最小的匹配路径；btrfs 压缩文件的已分配是压缩后占用，扫描统计中 reflink 与快照共享的 extent 不跨 inode 去重，因此总量可能偏大（查重时会在 btrfs 上单独识别共享副本，见下文）。“删除某文件实际释放多少”没有计算——那需要特权的 extent 引用统计且随快照变化，可用 `btrfs filesystem du` 或快照工具查看共享占用。btrfs 卷在卷列表、扫描状态、导出报告和历史对比中都会附上这一提示。目录自身开销另列。卷容量与扫描可见量不可直接等同。
+Ranking is in descending order of allocated bytes, with ties sorted by raw path. Allocated means on-disk usage: each hard-link path counts toward logical size, while allocated space is attributed only to the matching path with the smallest byte sequence; on btrfs, allocated for compressed files is the compressed on-disk size, and scan totals do not deduplicate extents shared by reflinks or snapshots across inodes, so totals can be overstated (duplicate detection identifies shared copies on btrfs separately, see below). “What deleting a file really frees” is not computed — it needs privileged extent reference counts and changes with snapshots; use `btrfs filesystem du` or snapshot tools to inspect sharing. btrfs volumes show this note in the volume list, scan status, exported reports, and history diffs. The directory's own overhead is listed separately. Volume capacity cannot be directly equated with what a scan sees.
 
-## 图形界面
+## GUI
 
-不带参数启动后，选中挂载卷并点击「扫描所选卷」，或用「添加目录」直接扫描。也可以传入一个目录。上方切换类别、扩展名、已分配或逻辑大小，以及层级矩形图、矩形树图、旭日图和仅列表模式。
+Starting without arguments lets you select a mounted volume and click "Scan selected volume", or use "Add directory" to scan directly. You can also pass a directory argument. Use the top controls to switch category, extension, allocated or logical size, and between treemap, rectangular tree, sunburst, and list-only modes.
 
-单击图表目录或在列表中双击目录进入，使用路径栏返回。悬浮查看当前范围占比，灰色小项和零字节文件可从列表查找。列表每页 50 项，键盘方向键选择、Enter 进入目录、Tab 聚焦行末菜单后用空格打开。右键菜单可打开、打开所在目录、复制路径或查看属性。
+Click a directory in the chart or double-click it in the list to enter; use the path bar to go back. Hover to see the share within the current scope; small gray items and zero-byte files can be found from the list. The list shows 50 items per page; arrow keys select, Enter enters a directory, and Tab focuses the row-end menu then Space opens it. The context menu can open, open containing directory, copy path, or view properties.
 
-## 语言与主题
+## Language and theme
 
-图形界面提供中文和英文两种语言，可在侧栏底部「语言」手动切换；首次启动且没有配置文件时按系统语言选择（`zh*` 使用中文，其他语言使用英文）。「主题」可选跟随系统、浅色或深色，默认跟随系统当前的亮色或暗色设置。手动选择保存在 `$XDG_CONFIG_HOME/diskcleaner/settings.ini`（未设置 `XDG_CONFIG_HOME` 时为 `~/.config/diskcleaner/settings.ini`）。
+The GUI provides Chinese and English, switchable manually under "Language" at the bottom of the sidebar. On first launch with no configuration file, it follows the system language (`zh*` uses Chinese, other languages use English). "Theme" can follow the system, light, or dark, defaulting to the system's current light or dark setting. Manual choices are saved in `$XDG_CONFIG_HOME/diskcleaner/settings.ini` (or `~/.config/diskcleaner/settings.ini` when `XDG_CONFIG_HOME` is unset).
 
-## 高级筛选与查重
+## Advanced filters and deduplication
 
-在图形界面输入条件后按回车或「应用」。CLI 例子：
+Enter conditions in the GUI then press Enter or "Apply". CLI example:
 
 ```sh
 target/debug/diskcleaner-cli scan --filter 'glob=*.mp4;size=1048576..' ~/Downloads
@@ -46,50 +46,50 @@ target/debug/diskcleaner-cli scan --filter 'ext=mp3;ext=flac;name=live' ~/Music
 target/debug/diskcleaner-cli scan --duplicates --top 5 ~/Downloads
 ```
 
-英文分号分隔条件。name 为名称包含，glob 支持 * 和 ?，re 是正则；这三者为同一名称字段，区分大小写。kind 使用界面类别名，ext 忽略 ASCII 大小写。size 按逻辑字节，mtime 和 atime 分别是修改、访问的 Unix 秒，范围写作下限..上限，含下限、不含上限，可省略一端。同字段条件取并集，不同字段取交集。非法条件拒绝执行。空目录模式独立于文件筛选，不将不可读或含跳过项的目录视为空。
+Conditions are separated by English semicolons. name is a name contains match, glob supports * and ?, re is a regular expression; these three apply to the same name field and are case-sensitive. kind uses the UI category names, ext ignores ASCII case. size is logical bytes, mtime and atime are modification and access Unix seconds respectively, ranges are written lower..upper, inclusive of lower and exclusive of upper, either end may be omitted. Conditions on the same field are ORed, conditions on different fields are ANDed. Invalid conditions reject execution. Empty-directory mode is independent of file filters and does not treat unreadable directories or ones containing skipped items as empty.
 
-「查重」会读取整个扫描快照中的候选文件内容，按大小、首 4 KiB、完整 BLAKE3、逐字节比对确定独立副本；在 btrfs 上还会用 `FS_IOC_FIEMAP` 比较候选文件的物理 extent，把共享 extent 的 reflink/快照副本单列为「共享副本」（删除不释放空间，不并入重复组）。extent 读取失败的副本按现有方式归组，并在预计释放中按未知保守处理；非 btrfs 文件系统不做 extent 比较，保持原行为。CLI 的 --filter 只限制输出，不改变查重范围。普通扫描不会读取文件内容。
+"Deduplicate" reads candidate file contents across the whole scan snapshot and determines independent duplicates by size, first 4 KiB, full BLAKE3, and byte-by-byte comparison; on btrfs it also compares physical extents of candidates with `FS_IOC_FIEMAP` and lists reflink/snapshot copies that share extents separately as "shared copy" (deleting them frees nothing, and they are not part of reclaimable duplicate groups). Copies whose extents cannot be read keep the existing grouping and are treated as unknown in the expected release; non-btrfs filesystems skip extent comparison and keep the old behavior. The CLI's --filter only limits output and does not change the deduplication scope. Normal scans do not read file contents.
 
-## 清单与恢复
+## List and restore
 
-1. 若需保留副本保护，先点击「查重」。已确认的重复组在当前快照内至少保留一份，切换到所有项目仍生效。未查重的普通回收不会自动读取其他文件比对。
-2. 右键文件或目录选择「加入待清理」。未筛选的目录会整体回收；有筛选时只加入当时匹配的条目。也可以用「加入匹配项」收集当前范围的全部匹配结果。切换子目录和筛选不改变清单，重新扫描会清空清单。右键「保护此路径」在本次会话阻止该路径及其子项被回收。
-3. 在「待清理」中撤选、保存或预览。预览以已分配字节为准，并列显示逻辑大小和清空回收站后的预计释放：同一 inode 只计一次，只有当某 inode 的全部硬链接都在清单中时才计入预计释放，清单外仍有硬链接的部分会单独说明；共享 extent 仅在查重时对 btrfs 候选文件比较 extent 识别，已识别的共享副本与 extent 读取失败（共享未知）的文件都不计入预计释放并单独列出原因，其他文件仍按未识别处理；btrfs 卷会额外提示预计释放可能偏大。核对合并后的完整路径，明确确认后才交给 GIO。系统路径、扫描根、身份变化或不可信的目标会被拦截。`/usr`、`/opt`、`/snap` 等软件安装目录不能直接清理，请通过软件包管理器或卸载程序处理；只清理软件用户数据时，可改为扫描并单独清理 `~/.config`、`~/.cache`、`~/.local/share`（或 `~/.<软件名>`）下对应目录。取消不会回滚已完成项目。部分失败后核对报告，在刷新后的结果中重新选择失败项。
-4. 「恢复」只列本次会话能唯一确认的回收记录，每次选择一项。原位置冲突时不覆盖；无法定位时请查看系统回收站。恢复依赖会话 D-Bus、GVfs 回收站后端和挂载支持。回收不等于立即释放空间。
+1. If you need duplicate protection, click "Deduplicate" first. Within the current snapshot, at least one copy of each confirmed duplicate group is retained, and this still applies when switching to all items. Regular trashing without deduplication does not automatically read other files for comparison.
+2. Right-click a file or directory and choose "Add to cleanup". An unfiltered directory is trashed as a whole; with a filter active, only items matching at that time are added. You can also use "Add matching items" to collect all matching results in the current scope. Switching subdirectories and filters does not change the list; rescanning clears the list. Right-click "Protect this path" to prevent that path and its descendants from being trashed in this session.
+3. In "Cleanup", deselect, save, or preview. The preview is based on allocated bytes and also shows logical size and the expected release after emptying the trash: each inode is counted once, and an inode counts toward expected release only when every one of its hard links is in the list, with partially covered inodes called out separately; shared extents are detected only for btrfs duplicate candidates during duplicate detection, and both known shared copies and files with unreadable extents (sharing unknown) are excluded from the expected release with their reasons listed separately, while other files remain unchecked; btrfs volumes add a note that the expected release may be overstated. Review the full merged paths; only hand off to GIO after explicit confirmation. System paths, scan roots, changed identities, or untrusted targets are blocked. Software installation directories such as `/usr`, `/opt`, and `/snap` cannot be cleaned directly; use the package manager or uninstaller instead. To clean only software user data, scan and separately clean the corresponding directories under `~/.config`, `~/.cache`, `~/.local/share` (or `~/.<software-name>`). Cancelling does not roll back completed items. After a partial failure, review the report and reselect failed items in the refreshed results.
+4. "Restore" lists only trash records uniquely identifiable in this session, one item per selection. Conflicts at the original location are not overwritten; if the location cannot be determined, check the system trash. Restoring relies on the session D-Bus, the GVfs trash backend, and mount support. Trashing does not equal freeing space immediately.
 
-## Linux 专项清理
+## Linux-specific cleanup
 
-在侧栏点击「Linux 专项清理」。这一步只检查本机。逐项查看原因、大小、完整文件清单或对象标识，再点「确认处理」。取消只阻止尚未发出的操作，已经提交给系统工具的动作无法撤销。CLI 只生成预览：
+Click "Linux-specific cleanup" in the sidebar. This step only inspects the local machine. Review the reason, size, full file list, or object identifier item by item, then click "Confirm action". Cancelling only prevents operations not yet issued; actions already submitted to system tools cannot be undone. The CLI only generates a preview:
 
 ```sh
 target/debug/diskcleaner-cli special .
 target/debug/diskcleaner-cli special --files-only .
 ```
 
-可选目录仅用于识别项目构建输出及依赖；用户缓存按 HOME 和 XDG_CACHE_HOME 定位。--files-only 不调用系统管理工具。缺失的工具会单独提示，不自动安装。
+Optional directories are used only to identify project build outputs and dependencies; user caches are located via HOME and XDG_CACHE_HOME. --files-only does not invoke system administration tools. Missing tools are reported separately and are not installed automatically.
 
-| 范围 | 行为 |
+| Scope | Behavior |
 |---|---|
-| 用户缓存 | 回收超过或达到 30 天的标准缩略图，以及已识别的 pip HTTP、npm 内容缓存。硬链接、保护项和未知文件名不加入。 |
-| Go mod | 从 GOMODCACHE（否则 GOPATH/pkg/mod 或 ~/go/pkg/mod）列出已解压模块及其下载 zip 与元数据。在 Go mod 页签用复选框选择包并「加入清理项」，再点「清理」确认后直接删除；删除不可恢复，之后构建时会按需重新下载。缓存变化或非本人所有的路径会被拒绝。 |
-| 浏览器 | 仅识别 Firefox、Chromium 和 Chrome 标准配置中的特定缓存文件。检测到浏览器运行时跳过。 |
-| 项目 | target、build、dist 和 node_modules 仅列出，不作为自动清理项。 |
-| Docker | 仅访问本机默认套接字。退出容器、悬空镜像、未引用的本地卷和默认 Buildx 可回收缓存按 ID 或名称单独确认。卷可能包含唯一副本。 |
-| Flatpak | 独立「Flatpak 运行时」页签（始终显示，缺少工具或 Python GI 时在页签内显示原因）：通过可选的系统 Python GI 和 gir1.2-flatpak-1.0 调用 libflatpak 查询用户及系统未使用运行时，勾选后点「加入清理项」，再点「清理」确认后按精确引用卸载，不删除应用数据。 |
-| 系统助手 | 仅处理 APT 下载目录的 deb 包、停用的 Snap 修订、生成的 Fontconfig 索引和至少 30 天的持久化 system 归档日志。系统操作不可恢复。 |
+| User cache | Trashes standard thumbnails 30 days or older and recognized pip HTTP and npm content caches. Hard links, protected items, and unknown file names are not included. |
+| Go mod | Lists extracted modules with their download zip and metadata from GOMODCACHE (else GOPATH/pkg/mod or ~/go/pkg/mod). On the Go mod tab, check packages, choose "Add to cleanup list", then "Clean" and confirm to delete them directly. Deletion is irreversible; they are downloaded again when needed. Changed caches or paths not owned by you are refused. |
+| Browsers | Recognizes only specific cache files in standard Firefox, Chromium, and Chrome profiles. Skips when a browser is running. |
+| Projects | target, build, dist, and node_modules are listed only, not automatically cleaned. |
+| Docker | Accesses only the local default socket. Exited containers, dangling images, unreferenced local volumes, and default Buildx reclaimable cache are confirmed individually by ID or name. Volumes may contain the only copy. |
+| Flatpak | Own "Flatpak runtimes" tab (always shown, with the reason inside when the tool or Python GI is missing): queries unused user and system runtimes of libflatpak via optional system Python GI and gir1.2-flatpak-1.0; check runtimes, choose "Add to cleanup list", then "Clean" and confirm to uninstall by exact reference without deleting application data. |
+| System helper | Handles only deb packages in the APT download directory, disabled Snap revisions, generated Fontconfig indexes, and persistent system archive logs at least 30 days old. System operations are irreversible. |
 
-Flatpak 未使用运行时清理需要宿主已安装 Flatpak CLI（`/usr/bin/flatpak`）和系统 Python 的 Flatpak GI 绑定；Debian/Ubuntu 可安装 `gir1.2-flatpak-1.0`（`sudo apt install gir1.2-flatpak-1.0`）。缺失或路径不可信时，「Flatpak 运行时」页签内会显示具体原因；安装后重新点击「Linux 专项清理」即可列出运行时。Flatpak 发行包在沙箱内无法执行这项清理（见下文）。
+Unused Flatpak runtime cleanup needs the host Flatpak CLI (`/usr/bin/flatpak`) and the system Python Flatpak GI bindings; on Debian/Ubuntu install `gir1.2-flatpak-1.0` (`sudo apt install gir1.2-flatpak-1.0`). When either is missing or its path is not trusted, the "Flatpak runtimes" tab shows the exact reason; after installing, click "Linux-specific cleanup" again to list runtimes. The Flatpak bundle cannot run this cleanup inside its sandbox (see below).
 
-系统助手是可选组件。开发构建不自动安装或提权；应用检测到 root 持有且不可被普通用户改写的助手后，才可通过 pkexec 请求单次授权。不要以 root 启动 GUI。管理员在审查代码后可按需部署：
+The system helper is an optional component. Development builds do not install or elevate automatically; only after the app detects a helper owned by root and not writable by regular users can it request single-use authorization via pkexec. Do not start the GUI as root. Administrators may deploy it on demand after reviewing the code:
 
 ```sh
 cargo build --release --locked -p diskcleaner-cli --bin diskcleaner-helper
 sudo install -D -o root -g root -m 0755 target/release/diskcleaner-helper /usr/libexec/diskcleaner-helper
 ```
 
-## 历史快照和报告
+## History snapshots and reports
 
-在 GUI 中点击「保存当前快照」保存当前浏览范围和筛选结果。「历史与报告」可以选择基准和目标，查看目录增长排行与路径变化，或导出目标快照。CLI 手动扫描默认不保存；示例中的编号应换成历史列表中的实际编号：
+In the GUI, click "Save current snapshot" to save the current browse scope and filter results. "History and reports" lets you select a baseline and target, view directory growth rankings and path changes, or export the target snapshot. Manual CLI scans are not saved by default; replace the numbers in the examples with actual numbers from the history list:
 
 ```sh
 target/debug/diskcleaner-cli scan --save ~/Downloads
@@ -98,78 +98,78 @@ target/debug/diskcleaner-cli history diff 1 2
 target/debug/diskcleaner-cli history export 2 report.html
 ```
 
-导出支持 .html、.csv、.json，文件必须尚不存在。HTML 可离线打开；CSV 第一条记录为汇总，后续为节点；JSON 中的 path_hex 保留原始路径字节。目录行包含下级内容，不能与文件行再次求和。部分扫描或范围、挂载、筛选条件不一致的快照不做差异推断。
+Export supports .html, .csv, and .json; the file must not exist yet. HTML can be opened offline; the first CSV record is a summary followed by nodes; path_hex in JSON preserves raw path bytes. Directory rows include their descendants and must not be summed again with file rows. Snapshots that are partial or differ in scope, mounts, or filter conditions do not get diff inferences.
 
-SQLite 随构建静态编译，不要求运行时另装数据库。历史默认位于 `$XDG_STATE_HOME/diskcleaner`（未设置时为 `~/.local/state/diskcleaner`）。报告和历史含文件路径，请留意分享范围。`history clear --confirm` 清除数据库中的全部快照，不删除独立报告。
+SQLite is statically compiled into the build; no separate database is required at runtime. History is stored by default in `$XDG_STATE_HOME/diskcleaner` (or `~/.local/state/diskcleaner` when unset). Reports and history contain file paths; mind what you share. `history clear --confirm` clears all snapshots in the database and does not delete standalone reports.
 
-## 每日定时任务
+## Daily scheduled task
 
-默认不创建任务。GUI 使用同一构建目录中的 CLI，建议先运行 `cargo build --workspace --locked`。在「定时任务」中确认当前目录和 UTC 时间，每位用户一条每日计划，重新设置会替换原计划；针对整个目录，不继承界面筛选。CLI 示例：
+No task is created by default. The GUI uses the CLI from the same build directory; running `cargo build --workspace --locked` first is recommended. In "Scheduled task", confirm the current directory and UTC time; each user has one daily schedule, and resetting replaces the previous one; it targets the whole directory and does not inherit GUI filters. CLI example:
 
 ```sh
-# 以下 set 会实际启用每日任务；02:00 UTC 为北京时间 10:00
+# The following set actually enables the daily task; 02:00 UTC is 10:00 Beijing time
 target/debug/diskcleaner-cli schedule set 02:00 ~/Downloads
 target/debug/diskcleaner-cli schedule status
 target/debug/diskcleaner-cli schedule disable
 ```
 
-默认只扫描、写入快照和生成私有 JSON 报告。显式勾选授权或在 set 后加 `--allow-thumbnails` 才允许回收标准缩略图目录中至少 30 天的匹配文件；该目录必须存在，位于扫描范围且同一挂载。仅移入回收站，不清空。清理前的扫描数据与执行结果在同一报告中。规则、路径或挂载身份变化需要重新配置。
+By default it only scans, writes a snapshot, and generates a private JSON report. Only when explicitly authorized via checkbox or by adding `--allow-thumbnails` after set may it trash matching files at least 30 days old in the standard thumbnails directory; that directory must exist, lie within the scan scope, and be on the same mount. It only moves to trash and does not empty it. Pre-cleanup scan data and execution results are in the same report. Changes to the rule, path, or mount identity require reconfiguration.
 
-定时器依赖 systemd 用户会话和稳定的 CLI 路径。每次只允许一个实例，超过 15 分钟窗口不补执行；撤权会阻止后续回收，不回滚已完成项。缺少用户管理器时仍可手动扫描、保存和导出。
+The timer depends on a systemd user session and a stable CLI path. Only one instance is allowed at a time; runs missed beyond a 15-minute window are not made up; revoking authorization blocks future trashing without rolling back completed items. Without a user manager, manual scanning, saving, and exporting remain available.
 
-## deb 安装包
+## deb packages
 
-目前提供在 Ubuntu 22.04 上构建的 amd64 候选包 `diskcleaner_0.1.0_amd64.deb`。校验后用 `sudo apt install ./diskcleaner_0.1.0_amd64.deb` 安装，升级时用同样方式安装新版。卸载前在用户会话执行 `diskcleaner-cli schedule disable`，再执行 `sudo apt remove diskcleaner`；用户目录内的配置、历史和报告不会被删除。包内会安装系统助手，但不会以 root 启动 GUI，也不默认启用定时任务。已在干净的 Ubuntu 22.04、Debian 12 容器验证安装、升级和卸载；不要把容器中的 X11、Wayland 测试视作 GNOME/KDE 完整兼容性认证。
+An amd64 candidate package `diskcleaner_0.1.0_amd64.deb` is built on Ubuntu 22.04. Verify its checksum, then install with `sudo apt install ./diskcleaner_0.1.0_amd64.deb`; upgrade the same way with a newer package. Before uninstalling, run `diskcleaner-cli schedule disable` in the user session, then `sudo apt remove diskcleaner`. Configuration, history, and reports in user directories are not removed. The package installs the system helper but never starts the GUI as root and does not enable a scheduled task by default. Installation, upgrade, and uninstallation were verified in clean Ubuntu 22.04 and Debian 12 containers; do not treat X11 and Wayland tests in containers as full GNOME/KDE compatibility certification.
 
 ## Launchpad PPA
 
-Ubuntu 22.04 及更高版本可以从 [Launchpad PPA](https://launchpad.net/~yuan-bo-august/+archive/ubuntu/diskcleaner) 安装，目前提供 amd64 构建。
+On Ubuntu 22.04 and later, install from the [Launchpad PPA](https://launchpad.net/~yuan-bo-august/+archive/ubuntu/diskcleaner), which currently provides amd64 builds.
 
 ```sh
-# 如果系统没有 add-apt-repository，先安装该工具
+# Install this first if add-apt-repository is unavailable
 sudo apt install software-properties-common
 
-# 添加 PPA，按提示回车确认
+# Add the PPA; press Enter to confirm when prompted
 sudo add-apt-repository ppa:yuan-bo-august/diskcleaner
 sudo apt update
 sudo apt install diskcleaner
 ```
 
-安装后可以从应用菜单启动图形界面，或运行 `diskcleaner-cli --help`。升级用 `sudo apt update && sudo apt upgrade`；卸载前在用户会话执行 `diskcleaner-cli schedule disable`，再运行 `sudo apt remove diskcleaner`，用户目录内的配置、历史和报告不会被删除。
+After installation, start the GUI from the applications menu or run `diskcleaner-cli --help`. Upgrade with `sudo apt update && sudo apt upgrade`. Before uninstalling, run `diskcleaner-cli schedule disable` in the user session, then `sudo apt remove diskcleaner`; configuration, history, and reports in user directories are not removed.
 
-### 发布新版本到 PPA
+### Publishing a new version to the PPA
 
-`scripts/build-ppa.sh` 生成源码包目录，`scripts/upload-ppa.sh` 逐个用 `dput` 上传；两者都不保存私钥或上传口令，签名使用本机 `~/.gnupg` 中的私钥。需要本机有 `rust-toolchain.toml` 指定版本的 rustup 工具链，以及 `dpkg-dev`、`xz-utils`、`gnupg` 和 `dput`。
+`scripts/build-ppa.sh` produces the source package directories and `scripts/upload-ppa.sh` uploads them one by one with `dput`; neither stores a private key or upload credential, and signing uses the key in your local `~/.gnupg`. The machine needs the rustup toolchain pinned in `rust-toolchain.toml`, plus `dpkg-dev`, `xz-utils`, `gnupg`, and `dput`.
 
 ```sh
-# 生成 jammy、noble、resolute 的已签名源码包（内置 Rust 工具链与 cargo vendor 依赖）
+# Build signed source packages for jammy, noble, and resolute (bundles the Rust toolchain and cargo vendor)
 scripts/build-ppa.sh 0.1.4
 
-# 检查签名并上传；默认目标为 ppa:yuan-bo-august/diskcleaner
+# Check signatures and upload; defaults to ppa:yuan-bo-august/diskcleaner
 scripts/upload-ppa.sh 0.1.4
 ```
 
-默认签名密钥是已登记到 Launchpad 的，构建前脚本会检查该私钥是否存在。使用自己的 PPA 时用 `PPA_GPG_KEY` 和 `PPA_TARGET`（或 `--ppa`）覆盖，用 `scripts/build-ppa.sh --help` 和 `scripts/upload-ppa.sh --help` 查看全部参数。已上传的系列会记录在 `target/ppa/<系列>/*.ppa.upload`，重复执行会跳过；同一源码版本不能再次上传，改动后请提升版本号。
+The default signing key is registered on Launchpad; the build fails early if that secret key is missing. Override `PPA_GPG_KEY` and `PPA_TARGET` (or `--ppa`) for your own PPA, and see `scripts/build-ppa.sh --help` and `scripts/upload-ppa.sh --help` for all options. Uploaded series are recorded in `target/ppa/<series>/*.ppa.upload` and skipped on rerun; the same source version cannot be uploaded twice, so bump the version after changing anything.
 
-## Flatpak 包
+## Flatpak bundle
 
-在已安装 `org.gnome.Sdk//51`、`org.gnome.Platform//51` 和 `org.freedesktop.Sdk.Extension.rust-stable//26.08` 的机器上运行 `scripts/build-flatpak.sh`，依赖由 `cargo vendor` 固定，Flatpak 构建不访问网络，产物为 `target/dist/diskcleaner_0.1.0_x86_64.flatpak` 和校验值。安装用 `flatpak install --user --bundle diskcleaner_0.1.0_x86_64.flatpak`（首次需网络或本地已有对应运行时），启动用 `flatpak run io.diskcleaner.DiskCleaner`。清单声明 `--filesystem=host` 以浏览和移入回收站宿主文件，不包含任何提权路径。
+On a machine with `org.gnome.Sdk//51`, `org.gnome.Platform//51`, and `org.freedesktop.Sdk.Extension.rust-stable//26.08` installed, run `scripts/build-flatpak.sh`. Dependencies are pinned with `cargo vendor`, the Flatpak build itself uses no network, and the output is `target/dist/diskcleaner_0.1.0_x86_64.flatpak` with a checksum. Install with `flatpak install --user --bundle diskcleaner_0.1.0_x86_64.flatpak` (the first run needs network or a local copy of the runtime) and start with `flatpak run io.diskcleaner.DiskCleaner`. The manifest declares `--filesystem=host` to inspect and trash host files and provides no privilege-escalation path.
 
-Flatpak 版是降级功能集：系统助手相关范围（APT 缓存、字体索引、系统日志、Snap 停用修订）与“Flatpak 未使用运行时”清理在沙箱内不可用，界面和 CLI 只显示原因；定时任务不提供，`schedule` 命令会说明原因；设置、历史与报告位于 `~/.var/app/io.diskcleaner.DiskCleaner/`，与 deb 版不共享。普通文件仍只移入回收站；若沙箱后端无法枚举回收站条目，执行结果会提示无法自动定位、需从系统回收站手动恢复，恢复列表只保留可确认的条目；不会永久删除或覆盖。
+The Flatpak build is a reduced feature set: system-helper scopes (APT cache, font index, system logs, disabled Snap revisions) and unused Flatpak runtime cleanup are unavailable inside the sandbox, and the UI and CLI show only the reason; the daily schedule is not provided and `schedule` commands report why; settings, history, and reports live in `~/.var/app/io.diskcleaner.DiskCleaner/` and are separate from the deb build. Regular files are still only moved to the trash; if the sandbox backend cannot enumerate trash entries, the result says automatic location failed and to restore manually from the system trash, restore lists keep only confirmable receipts, and nothing is permanently deleted or overwritten.
 
-## 验证
+## Verification
 
-在普通用户会话运行 [P0 检查脚本](./scripts/check-p0.sh)。窗口冒烟测试额外需要 xvfb、xauth 和 x11-utils，使用独立虚拟显示，结束后关闭测试窗口。
+Run the [P0 check script](./scripts/check-p0.sh) in a regular user session. Window smoke tests additionally need xvfb, xauth, and x11-utils, using an isolated virtual display and closing the test window on exit.
 
 ```sh
 scripts/check-p0.sh
 scripts/check-p2.sh
-# 需要 dbus-run-session 和 GVfs，在临时 HOME 中验证真实回收与恢复
+# Requires dbus-run-session and GVfs; verifies real trash and restore in a temporary HOME
 python3 scripts/check-trash.py
-# 隔离验证调度与报告，不操作实际用户定时器
+# Isolated verification of scheduling and reports; does not touch actual user timers
 python3 scripts/check-p5.py
-# 需要 flatpak，在普通用户账号验证 Flatpak 包的沙箱行为
+# Requires flatpak; checks the Flatpak bundle's sandbox behavior in a regular user account
 scripts/check-flatpak.sh target/dist/diskcleaner_0.1.0_x86_64.flatpak
 ```
 
-脚本执行格式检查、Clippy、工作区测试、锁定构建、依赖树和动态链接检查，并验证 CLI 无显示启动、GTK 窗口可见。
+The scripts run format checks, Clippy, workspace tests, locked build, dependency tree, and dynamic link checks, and verify CLI startup without a display and a visible GTK window.
