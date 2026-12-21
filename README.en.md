@@ -121,6 +121,36 @@ The timer depends on a systemd user session and a stable CLI path. Only one inst
 
 An amd64 candidate package `diskcleaner_0.1.0_amd64.deb` is built on Ubuntu 22.04. Verify its checksum, then install with `sudo apt install ./diskcleaner_0.1.0_amd64.deb`; upgrade the same way with a newer package. Before uninstalling, run `diskcleaner-cli schedule disable` in the user session, then `sudo apt remove diskcleaner`. Configuration, history, and reports in user directories are not removed. The package installs the system helper but never starts the GUI as root and does not enable a scheduled task by default. Installation, upgrade, and uninstallation were verified in clean Ubuntu 22.04 and Debian 12 containers; do not treat X11 and Wayland tests in containers as full GNOME/KDE compatibility certification.
 
+## Launchpad PPA
+
+On Ubuntu 22.04 and later, install from the [Launchpad PPA](https://launchpad.net/~yuan-bo-august/+archive/ubuntu/diskcleaner), which currently provides amd64 builds.
+
+```sh
+# Install this first if add-apt-repository is unavailable
+sudo apt install software-properties-common
+
+# Add the PPA; press Enter to confirm when prompted
+sudo add-apt-repository ppa:yuan-bo-august/diskcleaner
+sudo apt update
+sudo apt install diskcleaner
+```
+
+After installation, start the GUI from the applications menu or run `diskcleaner-cli --help`. Upgrade with `sudo apt update && sudo apt upgrade`. Before uninstalling, run `diskcleaner-cli schedule disable` in the user session, then `sudo apt remove diskcleaner`; configuration, history, and reports in user directories are not removed.
+
+### Publishing a new version to the PPA
+
+`scripts/build-ppa.sh` produces the source package directories and `scripts/upload-ppa.sh` uploads them one by one with `dput`; neither stores a private key or upload credential, and signing uses the key in your local `~/.gnupg`. The machine needs the rustup toolchain pinned in `rust-toolchain.toml`, plus `dpkg-dev`, `xz-utils`, `gnupg`, and `dput`.
+
+```sh
+# Build signed source packages for jammy, noble, and resolute (bundles the Rust toolchain and cargo vendor)
+scripts/build-ppa.sh 0.1.4
+
+# Check signatures and upload; defaults to ppa:yuan-bo-august/diskcleaner
+scripts/upload-ppa.sh 0.1.4
+```
+
+The default signing key is registered on Launchpad; the build fails early if that secret key is missing. Override `PPA_GPG_KEY` and `PPA_TARGET` (or `--ppa`) for your own PPA, and see `scripts/build-ppa.sh --help` and `scripts/upload-ppa.sh --help` for all options. Uploaded series are recorded in `target/ppa/<series>/*.ppa.upload` and skipped on rerun; the same source version cannot be uploaded twice, so bump the version after changing anything.
+
 ## Flatpak bundle
 
 On a machine with `org.gnome.Sdk//51`, `org.gnome.Platform//51`, and `org.freedesktop.Sdk.Extension.rust-stable//26.08` installed, run `scripts/build-flatpak.sh`. Dependencies are pinned with `cargo vendor`, the Flatpak build itself uses no network, and the output is `target/dist/diskcleaner_0.1.0_x86_64.flatpak` with a checksum. Install with `flatpak install --user --bundle diskcleaner_0.1.0_x86_64.flatpak` (the first run needs network or a local copy of the runtime) and start with `flatpak run io.diskcleaner.DiskCleaner`. The manifest declares `--filesystem=host` to inspect and trash host files and provides no privilege-escalation path.

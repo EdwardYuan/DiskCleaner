@@ -121,6 +121,36 @@ target/debug/diskcleaner-cli schedule disable
 
 目前提供在 Ubuntu 22.04 上构建的 amd64 候选包 `diskcleaner_0.1.0_amd64.deb`。校验后用 `sudo apt install ./diskcleaner_0.1.0_amd64.deb` 安装，升级时用同样方式安装新版。卸载前在用户会话执行 `diskcleaner-cli schedule disable`，再执行 `sudo apt remove diskcleaner`；用户目录内的配置、历史和报告不会被删除。包内会安装系统助手，但不会以 root 启动 GUI，也不默认启用定时任务。已在干净的 Ubuntu 22.04、Debian 12 容器验证安装、升级和卸载；不要把容器中的 X11、Wayland 测试视作 GNOME/KDE 完整兼容性认证。
 
+## Launchpad PPA
+
+Ubuntu 22.04 及更高版本可以从 [Launchpad PPA](https://launchpad.net/~yuan-bo-august/+archive/ubuntu/diskcleaner) 安装，目前提供 amd64 构建。
+
+```sh
+# 如果系统没有 add-apt-repository，先安装该工具
+sudo apt install software-properties-common
+
+# 添加 PPA，按提示回车确认
+sudo add-apt-repository ppa:yuan-bo-august/diskcleaner
+sudo apt update
+sudo apt install diskcleaner
+```
+
+安装后可以从应用菜单启动图形界面，或运行 `diskcleaner-cli --help`。升级用 `sudo apt update && sudo apt upgrade`；卸载前在用户会话执行 `diskcleaner-cli schedule disable`，再运行 `sudo apt remove diskcleaner`，用户目录内的配置、历史和报告不会被删除。
+
+### 发布新版本到 PPA
+
+`scripts/build-ppa.sh` 生成源码包目录，`scripts/upload-ppa.sh` 逐个用 `dput` 上传；两者都不保存私钥或上传口令，签名使用本机 `~/.gnupg` 中的私钥。需要本机有 `rust-toolchain.toml` 指定版本的 rustup 工具链，以及 `dpkg-dev`、`xz-utils`、`gnupg` 和 `dput`。
+
+```sh
+# 生成 jammy、noble、resolute 的已签名源码包（内置 Rust 工具链与 cargo vendor 依赖）
+scripts/build-ppa.sh 0.1.4
+
+# 检查签名并上传；默认目标为 ppa:yuan-bo-august/diskcleaner
+scripts/upload-ppa.sh 0.1.4
+```
+
+默认签名密钥是已登记到 Launchpad 的，构建前脚本会检查该私钥是否存在。使用自己的 PPA 时用 `PPA_GPG_KEY` 和 `PPA_TARGET`（或 `--ppa`）覆盖，用 `scripts/build-ppa.sh --help` 和 `scripts/upload-ppa.sh --help` 查看全部参数。已上传的系列会记录在 `target/ppa/<系列>/*.ppa.upload`，重复执行会跳过；同一源码版本不能再次上传，改动后请提升版本号。
+
 ## Flatpak 包
 
 在已安装 `org.gnome.Sdk//51`、`org.gnome.Platform//51` 和 `org.freedesktop.Sdk.Extension.rust-stable//26.08` 的机器上运行 `scripts/build-flatpak.sh`，依赖由 `cargo vendor` 固定，Flatpak 构建不访问网络，产物为 `target/dist/diskcleaner_0.1.0_x86_64.flatpak` 和校验值。安装用 `flatpak install --user --bundle diskcleaner_0.1.0_x86_64.flatpak`（首次需网络或本地已有对应运行时），启动用 `flatpak run io.diskcleaner.DiskCleaner`。清单声明 `--filesystem=host` 以浏览和移入回收站宿主文件，不包含任何提权路径。
