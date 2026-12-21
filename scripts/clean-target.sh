@@ -1,9 +1,14 @@
 #!/bin/sh
 # 清理 target/ 下的构建缓存、测试产物、日志和临时文件。
 #
-# 默认保留 target/dist 中的可分发包与版本记录，以及 target/ppa 中的源码包、
-# 上传记录和版本记录；--all 才会删除这些发布产物。
+# 默认保留 target/dist 和 target/ppa 中的发布产物及状态记录；
+# --all 会删除其他内容，但仍保留 last_version 和 PPA 上传回执。
 # 用法: scripts/clean-target.sh [--all] [--dry-run]
+echo "清理 CARGO_TARGET_DIR（默认 target/）下的构建缓存、测试产物、日志和临时文件。"
+echo "默认保留 dist/ 下的发布包与 last_version，以及 ppa/ 下的源码包、上传记录和 last_version。"
+echo "--all 删除其他所有内容（包括 deb/Flatpak/PPA 发布包），仍保留 dist/last_version、ppa/last_version 和各系列的 *.ppa.upload 上传回执，避免重复提交。"
+echo "--dry-run 只列出将删除的路径，不实际删除。"
+
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
@@ -32,7 +37,8 @@ for arg in "$@"; do
 
 清理 CARGO_TARGET_DIR（默认 target/）下的构建缓存、测试产物、日志和临时文件。
 - 默认保留 dist/ 下的发布包与 last_version，以及 ppa/ 下的源码包、上传记录和 last_version。
-- --all 删除整个目标目录，包括 deb/Flatpak/PPA 发布产物及上传记录。
+- --all 删除其他所有内容（包括 deb/Flatpak/PPA 发布包），仍保留 dist/last_version、
+  ppa/last_version 和各系列的 *.ppa.upload 上传回执，避免重复提交。
 - --dry-run 只列出将删除的路径，不实际删除。
 EOF
             exit 0
@@ -64,7 +70,44 @@ remove() {
 }
 
 if [ "$all" = 1 ]; then
-    remove "$target_dir"
+    if [ ! -d "$target_dir" ]; then
+        printf '目标目录不存在，无需清理: %s\n' "$target_dir"
+        exit 0
+    fi
+    for entry in "$target_dir"/* "$target_dir"/.[!.]* "$target_dir"/..?*; do
+        [ -e "$entry" ] || continue
+        case ${entry##*/} in
+            dist)
+                for dist_entry in "$entry"/* "$entry"/.[!.]* "$entry"/..?*; do
+                    [ -e "$dist_entry" ] || continue
+                    [ "${dist_entry##*/}" = last_version ] || remove "$dist_entry"
+                done
+                ;;
+            ppa)
+                for ppa_entry in "$entry"/* "$entry"/.[!.]* "$entry"/..?*; do
+                    [ -e "$ppa_entry" ] || continue
+                    case ${ppa_entry##*/} in
+                        last_version) ;;
+                        *)
+                            if [ -d "$ppa_entry" ]; then
+                                for package_entry in "$ppa_entry"/* "$ppa_entry"/.[!.]* "$ppa_entry"/..?*; do
+                                    [ -e "$package_entry" ] || continue
+                                    case ${package_entry##*/} in
+                                        *.ppa.upload) ;;
+                                        *) remove "$package_entry" ;;
+                                    esac
+                                done
+                                rmdir "$ppa_entry" 2>/dev/null || true
+                            else
+                                remove "$ppa_entry"
+                            fi
+                            ;;
+                    esac
+                done
+                ;;
+            *) remove "$entry" ;;
+        esac
+    done
     exit 0
 fi
 
