@@ -80,7 +80,7 @@ fn until(ok: impl Fn() -> bool) {
 }
 
 #[test]
-#[ignore = "requires a display; run scripts/check-p2.sh"]
+#[ignore = "requires a display"]
 fn gtk_flow() {
     gtk::init().unwrap();
     let app = gtk::Application::builder()

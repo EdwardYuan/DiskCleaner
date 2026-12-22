@@ -471,7 +471,7 @@ mod tests {
 
 #[cfg(test)]
 #[test]
-#[ignore = "uses a private test HOME; run scripts/check-p5.py"]
+#[ignore = "uses a private test HOME"]
 fn daily_fixture() {
     use std::os::unix::fs::DirBuilderExt;
     let base = PathBuf::from(std::env::var_os("DISKCLEANER_TEST_HOME").unwrap());

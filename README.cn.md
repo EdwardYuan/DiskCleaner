@@ -156,20 +156,3 @@ scripts/upload-ppa.sh 0.1.4
 在已安装 `org.gnome.Sdk//51`、`org.gnome.Platform//51` 和 `org.freedesktop.Sdk.Extension.rust-stable//26.08` 的机器上运行 `scripts/build-flatpak.sh`，依赖由 `cargo vendor` 固定，Flatpak 构建不访问网络，产物为 `target/dist/diskcleaner_0.1.0_x86_64.flatpak` 和校验值。安装用 `flatpak install --user --bundle diskcleaner_0.1.0_x86_64.flatpak`（首次需网络或本地已有对应运行时），启动用 `flatpak run io.diskcleaner.DiskCleaner`。清单声明 `--filesystem=host` 以浏览和移入回收站宿主文件，不包含任何提权路径。
 
 Flatpak 版是降级功能集：系统助手相关范围（APT 缓存、字体索引、系统日志、Snap 停用修订）与“Flatpak 未使用运行时”清理在沙箱内不可用，界面和 CLI 只显示原因；定时任务不提供，`schedule` 命令会说明原因；设置、历史与报告位于 `~/.var/app/io.diskcleaner.DiskCleaner/`，与 deb 版不共享。普通文件仍只移入回收站；若沙箱后端无法枚举回收站条目，执行结果会提示无法自动定位、需从系统回收站手动恢复，恢复列表只保留可确认的条目；不会永久删除或覆盖。
-
-## 验证
-
-在普通用户会话运行 [P0 检查脚本](./scripts/check-p0.sh)。窗口冒烟测试额外需要 xvfb、xauth 和 x11-utils，使用独立虚拟显示，结束后关闭测试窗口。
-
-```sh
-scripts/check-p0.sh
-scripts/check-p2.sh
-# 需要 dbus-run-session 和 GVfs，在临时 HOME 中验证真实回收与恢复
-python3 scripts/check-trash.py
-# 隔离验证调度与报告，不操作实际用户定时器
-python3 scripts/check-p5.py
-# 需要 flatpak，在普通用户账号验证 Flatpak 包的沙箱行为
-scripts/check-flatpak.sh target/dist/diskcleaner_0.1.0_x86_64.flatpak
-```
-
-脚本执行格式检查、Clippy、工作区测试、锁定构建、依赖树和动态链接检查，并验证 CLI 无显示启动、GTK 窗口可见。
