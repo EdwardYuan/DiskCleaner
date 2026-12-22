@@ -71,7 +71,7 @@ Optional directories are used only to identify project build outputs and depende
 | Scope | Behavior |
 |---|---|
 | User cache | Trashes standard thumbnails 30 days or older and recognized pip HTTP and npm content caches. Hard links, protected items, and unknown file names are not included. |
-| Go mod | Lists extracted modules with their download zip and metadata from GOMODCACHE (else GOPATH/pkg/mod or ~/go/pkg/mod). On the Go mod tab, check packages, choose "Add to cleanup list", then "Clean" and confirm to delete them directly. Deletion is irreversible; they are downloaded again when needed. Changed caches or paths not owned by you are refused. |
+| Go mod | Lists extracted modules with their download zip and metadata from GOMODCACHE (else GOPATH/pkg/mod or ~/go/pkg/mod). On the Go mod tab, choose "Select old" to check older versions of modules that have multiple versions (keeping the latest), or select manually; choose "Add to cleanup list", then "Clean" and confirm. Deletion is irreversible; they are downloaded again when needed. Changed caches or paths not owned by you are refused. |
 | Browsers | Recognizes only specific cache files in standard Firefox, Chromium, and Chrome profiles. Skips when a browser is running. |
 | Projects | target, build, dist, and node_modules are listed only, not automatically cleaned. |
 | Docker | Accesses only the local default socket. Exited containers, dangling images, unreferenced local volumes, and default Buildx reclaimable cache are confirmed individually by ID or name. Volumes may contain the only copy. |

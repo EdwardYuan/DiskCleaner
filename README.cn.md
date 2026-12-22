@@ -71,7 +71,7 @@ target/debug/diskcleaner-cli special --files-only .
 | 范围 | 行为 |
 |---|---|
 | 用户缓存 | 回收超过或达到 30 天的标准缩略图，以及已识别的 pip HTTP、npm 内容缓存。硬链接、保护项和未知文件名不加入。 |
-| Go mod | 从 GOMODCACHE（否则 GOPATH/pkg/mod 或 ~/go/pkg/mod）列出已解压模块及其下载 zip 与元数据。在 Go mod 页签用复选框选择包并「加入清理项」，再点「清理」确认后直接删除；删除不可恢复，之后构建时会按需重新下载。缓存变化或非本人所有的路径会被拒绝。 |
+| Go mod | 从 GOMODCACHE（否则 GOPATH/pkg/mod 或 ~/go/pkg/mod）列出已解压模块及其下载 zip 与元数据。在 Go mod 页签点「选旧」可自动勾选同一模块的旧版本（保留最新版本），也可手动选择；点「加入清理项」后再点「清理」确认删除。删除不可恢复，之后构建时会按需重新下载。缓存变化或非本人所有的路径会被拒绝。 |
 | 浏览器 | 仅识别 Firefox、Chromium 和 Chrome 标准配置中的特定缓存文件。检测到浏览器运行时跳过。 |
 | 项目 | target、build、dist 和 node_modules 仅列出，不作为自动清理项。 |
 | Docker | 仅访问本机默认套接字。退出容器、悬空镜像、未引用的本地卷和默认 Buildx 可回收缓存按 ID 或名称单独确认。卷可能包含唯一副本。 |

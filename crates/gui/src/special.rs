@@ -525,6 +525,47 @@ fn batch_page(
     status.set_hexpand(true);
     status.add_css_class("dim-label");
     footer.append(&status);
+    if matches!(batch, Batch::GoMod) {
+        let select_old = gtk::Button::with_label(t("选旧版本", "Select old"));
+        {
+            let checked = checked.clone();
+            let items = items.clone();
+            let labels = labels.clone();
+            let base = base.clone();
+            let keys = keys.clone();
+            select_old.connect_clicked(move |_| {
+                let mut newest: BTreeMap<String, (usize, String)> = BTreeMap::new();
+                for (index, item) in items.iter().enumerate() {
+                    let Some((module, version)) = item.target().rsplit_once('@') else {
+                        continue;
+                    };
+                    let entry = newest
+                        .entry(module.to_owned())
+                        .or_insert((index, version.to_owned()));
+                    if go_version_cmp(version, &entry.1).is_gt() {
+                        *entry = (index, version.to_owned());
+                    }
+                }
+                let selected: BTreeSet<usize> = items
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, item)| {
+                        let (module, version) = item.target().rsplit_once('@')?;
+                        let latest = newest.get(module)?;
+                        (version != latest.1).then_some(index)
+                    })
+                    .collect();
+                *checked.borrow_mut() = selected;
+                // Replacing each model value causes recycled list rows to rebind
+                // and reflect the updated check state.
+                for index in keys.iter().copied() {
+                    let text = base[index].clone();
+                    labels.splice(index as u32, 1, &[text.as_str()]);
+                }
+            });
+        }
+        footer.append(&select_old);
+    }
     let clean = gtk::Button::with_label(t("清理", "Clean"));
     clean.set_sensitive(false);
     {
@@ -629,4 +670,66 @@ fn batch_page(
     footer.append(&clean);
     page.append(&footer);
     page
+}
+
+/// Compare Go module semantic versions (including pseudo-version prereleases).
+fn go_version_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    fn parts(v: &str) -> (Vec<u64>, Option<Vec<&str>>) {
+        let v = v
+            .strip_prefix('v')
+            .unwrap_or(v)
+            .split('+')
+            .next()
+            .unwrap_or("");
+        let (core, pre) = v.split_once('-').map_or((v, None), |(c, p)| (c, Some(p)));
+        let nums = core.split('.').map(|n| n.parse().unwrap_or(0)).collect();
+        (nums, pre.map(|p| p.split('.').collect()))
+    }
+    let (av, ap) = parts(a);
+    let (bv, bp) = parts(b);
+    for (x, y) in av.iter().zip(&bv) {
+        match x.cmp(y) {
+            std::cmp::Ordering::Equal => {}
+            other => return other,
+        }
+    }
+    match av.len().cmp(&bv.len()) {
+        std::cmp::Ordering::Equal => {}
+        other => return other,
+    }
+    match (ap, bp) {
+        (None, None) => std::cmp::Ordering::Equal,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (Some(x), Some(y)) => {
+            for (x, y) in x.iter().zip(&y) {
+                let ordering = match (x.parse::<u64>(), y.parse::<u64>()) {
+                    (Ok(x), Ok(y)) => x.cmp(&y),
+                    (Ok(_), Err(_)) => std::cmp::Ordering::Less,
+                    (Err(_), Ok(_)) => std::cmp::Ordering::Greater,
+                    (Err(_), Err(_)) => x.cmp(y),
+                };
+                if !ordering.is_eq() {
+                    return ordering;
+                }
+            }
+            x.len().cmp(&y.len())
+        }
+    }
+}
+
+#[cfg(test)]
+mod go_version_tests {
+    use super::go_version_cmp;
+    use std::cmp::Ordering;
+
+    #[test]
+    fn compares_go_module_versions() {
+        assert_eq!(go_version_cmp("v1.10.0", "v1.9.0"), Ordering::Greater);
+        assert_eq!(go_version_cmp("v1.2.0", "v1.2.0-rc.1"), Ordering::Greater);
+        assert_eq!(
+            go_version_cmp("v1.2.0-rc.10", "v1.2.0-rc.2"),
+            Ordering::Greater
+        );
+    }
 }
