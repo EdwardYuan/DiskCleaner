@@ -9,6 +9,11 @@
 # --all 还会删除 Cargo 编译产物（target/debug、target/release），
 # 下次构建会从头编译；target/dist 下的产物与版本记录仍会保留。
 #   scripts/clean.sh [--all] [--dry-run]
+
+echo "一键清理上次构建产生的缓存和临时文件，保留 target/dist 下的安装包与版本记录。
+- 运行 --all 会进一步删除 target/debug、target/release 编译产物，但 target/dist 中的产物和版本记录仍会保留。
+- 运行 --dry-run 时，只列出将删除的路径，不实际删除。
+- 该脚本支持 CARGO_TARGET_DIR。"
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
