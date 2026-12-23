@@ -1,15 +1,23 @@
 #!/bin/sh
 # 清理 PPA 构建和上传产生的临时文件；默认保留可上传的源码包及上传记录。
 #
-# --all 会删除指定输出目录下的所有系列目录（包括源码包和 *.ppa.upload 记录），
-# 但保留 last_version。删除上传记录后，重新生成源码包前请确认不会重复提交已上传版本。
-# 用法: scripts/clean-ppa.sh [--all] [--dry-run] [输出目录]
+# --all 会删除指定输出目录下除 last_version 外的所有内容，包括上传记录。
+# --sources 删除系列目录中的源码包，保留上传记录和 last_version。
+# 用法: scripts/clean-ppa.sh [--all|--sources] [--dry-run] [输出目录]
+#
+echo "清理 PPA 源码包构建和上传产生的文件，默认输出目录为 target/ppa。
+- 默认只删除残留的 .work 构建暂存目录，保留源码包、上传记录和 last_version。
+- --all 删除输出目录下除 last_version 外的所有内容，包括构建产物和上传记录。
+- --sources 删除各系列目录中的源码包及其他构建产物，保留 *.ppa.upload 上传回执和 last_version。
+- --dry-run 只列出将删除的路径，不实际删除。"
+
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 cd "$root"
 
 all=0
+sources=0
 dry_run=0
 out=target/ppa
 out_set=0
@@ -17,14 +25,16 @@ out_set=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --all) all=1 ;;
+        --sources) sources=1 ;;
         --dry-run) dry_run=1 ;;
         -h|--help)
             cat <<'EOF'
-用法: scripts/clean-ppa.sh [--all] [--dry-run] [输出目录]
+用法: scripts/clean-ppa.sh [--all|--sources] [--dry-run] [输出目录]
 
 清理 PPA 源码包构建和上传产生的文件，默认输出目录为 target/ppa。
 - 默认只删除残留的 .work 构建暂存目录，保留源码包、上传记录和 last_version。
-- --all 删除 .work 和系列目录（源码包及 *.ppa.upload 上传记录），保留 last_version。
+- --all 删除输出目录下除 last_version 外的所有内容，包括构建产物和上传记录。
+- --sources 删除各系列目录中的源码包及其他构建产物，保留 *.ppa.upload 上传回执和 last_version。
 - --dry-run 只列出将删除的路径，不实际删除。
 EOF
             exit 0
@@ -65,12 +75,20 @@ remove() {
 echo "PPA 输出目录: $out"
 remove "$out/.work"
 if [ "$all" = 1 ] && [ -d "$out" ]; then
-    for series_dir in "$out"/*; do
+    for entry in "$out"/* "$out"/.[!.]* "$out"/..?*; do
+        [ -e "$entry" ] || continue
+        [ "${entry##*/}" = last_version ] || remove "$entry"
+    done
+elif [ "$sources" = 1 ] && [ -d "$out" ]; then
+    for series_dir in "$out"/* "$out"/.[!.]* "$out"/..?*; do
         [ -d "$series_dir" ] || continue
-        case ${series_dir##*/} in
-            jammy|noble|resolute) ;;
-            *) continue ;;
-        esac
-        remove "$series_dir"
+        [ "${series_dir##*/}" = .work ] && continue
+        for entry in "$series_dir"/* "$series_dir"/.[!.]* "$series_dir"/..?*; do
+            [ -e "$entry" ] || continue
+            case ${entry##*/} in
+                *.ppa.upload) ;;
+                *) remove "$entry" ;;
+            esac
+        done
     done
 fi
