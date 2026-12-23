@@ -2,7 +2,7 @@
 
 [中文](./README.cn.md)
 
-A native Linux disk analysis tool. P5 supports GTK4 visual analysis, content deduplication, the system trash, Linux-specific cleanup, history comparison, and scheduled reports. Regular files are only moved to the trash; tool and system-specific operations may be irreversible.
+A native Linux disk analysis tool. Supports GTK4 visual analysis, content deduplication, the system trash, Linux-specific cleanup, history comparison, and scheduled reports. Regular files are only moved to the trash; tool and system-specific operations may be irreversible.
 
 ## Build and run
 
