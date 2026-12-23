@@ -36,7 +36,7 @@ usage() {
   scripts/upload-ppa.sh 0.1.3
 
   # 指定版本、输出目录和 Ubuntu 系列
-  scripts/upload-ppa.sh 0.1.3 target/ppa jammy noble resolute
+  scripts/upload-ppa.sh 0.1.3 target/ppa jammy noble resolute stonking
 
   # 覆盖目标 PPA
   scripts/upload-ppa.sh --ppa ppa:yuan-bo-august/diskcleaner 0.1.3

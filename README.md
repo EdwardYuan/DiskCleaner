@@ -123,7 +123,7 @@ An amd64 candidate package `diskcleaner_0.1.0_amd64.deb` is built on Ubuntu 22.0
 
 ## Launchpad PPA
 
-On Ubuntu 22.04 and later, install from the [Launchpad PPA](https://launchpad.net/~yuan-bo-august/+archive/ubuntu/diskcleaner), which currently provides amd64 builds.
+On Ubuntu 22.04 and later, install from the [Launchpad PPA](https://launchpad.net/~yuan-bo-august/+archive/ubuntu/diskcleaner); amd64 builds are currently available for jammy, noble, resolute, and stonking (Ubuntu 26.10).
 
 ```sh
 # Install this first if add-apt-repository is unavailable
@@ -142,7 +142,7 @@ After installation, start the GUI from the applications menu or run `diskcleaner
 `scripts/build-ppa.sh` produces the source package directories and `scripts/upload-ppa.sh` uploads them one by one with `dput`; neither stores a private key or upload credential, and signing uses the key in your local `~/.gnupg`. The machine needs the rustup toolchain pinned in `rust-toolchain.toml`, plus `dpkg-dev`, `xz-utils`, `gnupg`, and `dput`.
 
 ```sh
-# Build signed source packages for jammy, noble, and resolute (bundles the Rust toolchain and cargo vendor)
+# Build signed source packages for jammy, noble, resolute, and stonking (bundles the Rust toolchain and cargo vendor)
 scripts/build-ppa.sh 0.1.4
 
 # Check signatures and upload; defaults to ppa:yuan-bo-august/diskcleaner

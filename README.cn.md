@@ -123,7 +123,7 @@ target/debug/diskcleaner-cli schedule disable
 
 ## Launchpad PPA
 
-Ubuntu 22.04 及更高版本可以从 [Launchpad PPA](https://launchpad.net/~yuan-bo-august/+archive/ubuntu/diskcleaner) 安装，目前提供 amd64 构建。
+Ubuntu 22.04 及更高版本可以从 [Launchpad PPA](https://launchpad.net/~yuan-bo-august/+archive/ubuntu/diskcleaner) 安装；目前支持 jammy、noble、resolute 和 stonking（Ubuntu 26.10），提供 amd64 构建。
 
 ```sh
 # 如果系统没有 add-apt-repository，先安装该工具
@@ -142,7 +142,7 @@ sudo apt install diskcleaner
 `scripts/build-ppa.sh` 生成源码包目录，`scripts/upload-ppa.sh` 逐个用 `dput` 上传；两者都不保存私钥或上传口令，签名使用本机 `~/.gnupg` 中的私钥。需要本机有 `rust-toolchain.toml` 指定版本的 rustup 工具链，以及 `dpkg-dev`、`xz-utils`、`gnupg` 和 `dput`。
 
 ```sh
-# 生成 jammy、noble、resolute 的已签名源码包（内置 Rust 工具链与 cargo vendor 依赖）
+# 生成 jammy、noble、resolute、stonking 的已签名源码包（内置 Rust 工具链与 cargo vendor 依赖）
 scripts/build-ppa.sh 0.1.4
 
 # 检查签名并上传；默认目标为 ppa:yuan-bo-august/diskcleaner

@@ -9,7 +9,7 @@
 # 有多把私钥时由 GPG 默认选择到未登记的那把。
 #
 # 用法: scripts/build-ppa.sh [--unsigned] [版本号] [输出目录] [Ubuntu 系列...]
-# 默认生成 jammy、noble、resolute 的目录；版本号交互询问，默认读取上次版本。
+# 默认生成 jammy、noble、resolute、stonking 的目录；版本号交互询问，默认读取上次版本。
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 cd "$root"
@@ -24,7 +24,7 @@ while [ $# -gt 0 ]; do
 用法: scripts/build-ppa.sh [--unsigned] [版本号] [输出目录] [Ubuntu 系列...]
 
 为每个 Ubuntu 系列生成一份可单独用 dput 上传的源码包目录，默认系列为
-jammy、noble、resolute，默认输出目录为 target/ppa。
+jammy、noble、resolute、stonking，默认输出目录为 target/ppa。
 默认使用已登记到 Launchpad 的 GPG 密钥签名 .dsc 和 .changes：
   DBE38EC07EDB37F42D53EA82C7787FCA8D9FF42D
 可用 PPA_GPG_KEY 覆盖该密钥；--unsigned 跳过签名，仅用于本地检查，不能上传到 Launchpad。
@@ -53,7 +53,7 @@ fi
 if [ $# -ge 1 ]; then
     series_list=$*
 else
-    series_list="jammy noble resolute"
+    series_list="jammy noble resolute stonking"
 fi
 
 for tool in cargo rustc dpkg dpkg-buildpackage dpkg-source tar xz; do
