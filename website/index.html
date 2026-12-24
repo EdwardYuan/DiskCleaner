@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DiskCleaner - Lightweight Open-Source Disk Cleaner</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --bg-secondary: #f6f8fa;
+      --text: #1f2328;
+      --text-muted: #656d76;
+      --border: #d0d7de;
+      --primary: #0969da;
+      --primary-hover: #0860ca;
+      --card-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0d1117;
+        --bg-secondary: #161b22;
+        --text: #e6edf3;
+        --text-muted: #8b949e;
+        --border: #30363d;
+        --primary: #2f81f7;
+        --primary-hover: #58a6ff;
+        --card-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a {
+      color: var(--primary);
+      text-decoration: none;
+    }
+
+    .container {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Navigation */
+    header {
+      border-bottom: 1px solid var(--border);
+      padding: 16px 0;
+    }
+
+    .nav {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .logo {
+      font-size: 1.25rem;
+      font-weight: 700;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .nav-links {
+      display: flex;
+      gap: 20px;
+      font-size: 0.95rem;
+    }
+
+    .nav-links a {
+      color: var(--text-muted);
+      transition: color 0.2s;
+    }
+
+    .nav-links a:hover {
+      color: var(--text);
+    }
+
+    /* Hero section */
+    .hero {
+      text-align: center;
+      padding: 72px 0 48px;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 4px 12px;
+      font-size: 0.85rem;
+      font-weight: 500;
+      background-color: var(--bg-secondary);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      color: var(--text-muted);
+      margin-bottom: 20px;
+    }
+
+    .hero h1 {
+      font-size: 2.75rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      margin-bottom: 16px;
+    }
+
+    .hero p {
+      font-size: 1.2rem;
+      color: var(--text-muted);
+      max-width: 600px;
+      margin: 0 auto 32px;
+    }
+
+    .cta-group {
+      display: flex;
+      justify-content: center;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 24px;
+      font-size: 1rem;
+      font-weight: 600;
+      border-radius: 8px;
+      transition: all 0.2s;
+      cursor: pointer;
+    }
+
+    .btn-primary {
+      background-color: var(--primary);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover {
+      background-color: var(--primary-hover);
+      color: #ffffff;
+    }
+
+    .btn-secondary {
+      background-color: var(--bg-secondary);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+
+    .btn-secondary:hover {
+      border-color: var(--text-muted);
+    }
+
+    /* Screenshot gallery */
+    .gallery-section {
+      margin: 44px auto 0;
+      background-color: var(--bg-secondary);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      box-shadow: var(--card-shadow);
+    }
+
+    .main-stage {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 10;
+      background-color: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .main-stage img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      cursor: zoom-in;
+      transition: opacity 0.2s ease;
+    }
+
+    .stage-placeholder {
+      padding: 24px;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 0.95rem;
+    }
+
+    .nav-arrow {
+      position: absolute;
+      top: 50%;
+      transform: translateY(-50%);
+      background: rgba(0, 0, 0, 0.55);
+      color: #fff;
+      border: none;
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      font-size: 1.1rem;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.2s;
+      z-index: 2;
+    }
+
+    .nav-arrow:hover {
+      background: rgba(0, 0, 0, 0.8);
+    }
+
+    .nav-arrow.prev { left: 12px; }
+    .nav-arrow.next { right: 12px; }
+
+
+    .thumbnails {
+      display: flex;
+      gap: 12px;
+      margin-top: 16px;
+      overflow-x: auto;
+      padding-bottom: 4px;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+
+    .thumb-item {
+      width: 120px;
+      height: 75px;
+      border-radius: 6px;
+      border: 2px solid var(--border);
+      background-color: var(--bg);
+      overflow: hidden;
+      cursor: pointer;
+      opacity: 0.65;
+      transition: all 0.2s;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      position: relative;
+    }
+
+    .thumb-item img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    .thumb-item:hover {
+      opacity: 0.9;
+    }
+
+    .thumb-item.active {
+      border-color: var(--primary);
+      opacity: 1;
+      box-shadow: 0 0 0 2px rgba(9, 105, 218, 0.25);
+    }
+
+    /* Full-screen lightbox */
+    .lightbox {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.88);
+      z-index: 1000;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      cursor: zoom-out;
+    }
+
+    .lightbox.open {
+      display: flex;
+    }
+
+    .lightbox img {
+      max-width: 95vw;
+      max-height: 92vh;
+      border-radius: 8px;
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+    }
+
+    /* Features */
+    .features {
+      padding: 60px 0;
+      border-top: 1px solid var(--border);
+    }
+
+    .features-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 24px;
+    }
+
+    .feature-card {
+      background-color: var(--bg-secondary);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 24px;
+    }
+
+    .feature-card h3 {
+      font-size: 1.15rem;
+      margin-bottom: 8px;
+    }
+
+    .feature-card p {
+      color: var(--text-muted);
+      font-size: 0.95rem;
+    }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 32px 0;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 0.9rem;
+    }
+
+    @media (max-width: 600px) {
+      .hero h1 { font-size: 2rem; }
+      .hero p { font-size: 1.05rem; }
+      .thumb-item { width: 90px; height: 56px; }
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="container nav">
+      <div class="logo">🧹 DiskCleaner</div>
+      <nav class="nav-links">
+        <a href="#gallery">Screenshots</a>
+        <a href="#features">Features</a>
+        <a href="https://github.com" target="_blank">Download</a>
+        <a href="https://github.com" target="_blank">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <span class="badge">Free and open source · GPLv3 · Powered by Rust</span>
+      <h1>Fast, safe disk cleanup</h1>
+      <p>Scan and remove system caches, application leftovers, and redundant files to reclaim your storage space.</p>
+      <div class="cta-group">
+        <a href="https://github.com" class="btn btn-primary" target="_blank">
+          ⬇️ Download the latest version (.deb / binary)
+        </a>
+        <a href="https://github.com" class="btn btn-secondary" target="_blank">
+          ⭐ View source code
+        </a>
+      </div>
+
+      <!-- Interactive gallery with four screenshots -->
+      <div id="gallery" class="gallery-section">
+        <div class="main-stage" id="mainStage">
+          <button class="nav-arrow prev" onclick="changeSlide(-1)" aria-label="Previous screenshot">❮</button>
+          <img id="activeImg" src="" alt="DiskCleaner screenshot" onclick="openLightbox()" />
+          <div id="stagePlaceholder" class="stage-placeholder" style="display: none;"></div>
+          <button class="nav-arrow next" onclick="changeSlide(1)" aria-label="Next screenshot">❯</button>
+        </div>
+        <div class="thumbnails" id="thumbList"></div>
+      </div>
+    </section>
+
+    <section id="features" class="features">
+      <div class="features-grid">
+        <div class="feature-card">
+          <h3>⚡ Fast scanning engine</h3>
+          <p>Built with Rust for native performance and low memory usage, scanning and analyzing large directories in seconds.</p>
+        </div>
+        <div class="feature-card">
+          <h3>🛡️ Safe, controlled cleanup</h3>
+          <p>Review the size and path of every item before cleaning. Choose what to remove and protect important system and personal files.</p>
+        </div>
+        <div class="feature-card">
+          <h3>🐧 Optimized for Linux desktops</h3>
+          <p>Ready-to-use packages such as Ubuntu `.deb` files, a simple interface, and support for dark mode.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Full-screen image viewer -->
+  <div class="lightbox" id="lightbox" onclick="closeLightbox()">
+    <img id="lightboxImg" src="" alt="Full-screen screenshot preview" />
+  </div>
+
+  <footer>
+    <div class="container">
+      <p>Released under the <strong>GPLv3</strong> open-source license · Maintained by <a href="https://github.com" target="_blank">EdwardYuan</a></p>
+    </div>
+  </footer>
+
+  <script>
+    // Screenshots stored in website/images/1.png through 4.png
+    const screenshots = [
+      "./images/1.png",
+      "./images/2.png",
+      "./images/3.png",
+      "./images/4.png"
+    ];
+
+    let currentIndex = 0;
+    const activeImg = document.getElementById("activeImg");
+    const stagePlaceholder = document.getElementById("stagePlaceholder");
+
+    const thumbList = document.getElementById("thumbList");
+    const lightbox = document.getElementById("lightbox");
+    const lightboxImg = document.getElementById("lightboxImg");
+
+    function renderGallery() {
+      thumbList.innerHTML = "";
+      screenshots.forEach((src, index) => {
+        const thumb = document.createElement("div");
+        thumb.className = "thumb-item" + (index === currentIndex ? " active" : "");
+        thumb.onclick = () => selectSlide(index);
+
+        const img = document.createElement("img");
+        img.src = src;
+        img.alt = `Screenshot ${index + 1}`;
+        img.onerror = () => {
+          thumb.textContent = `Screenshot ${index + 1}`;
+        };
+        thumb.appendChild(img);
+        thumbList.appendChild(thumb);
+      });
+      updateStage();
+    }
+
+    function updateStage() {
+      const current = screenshots[currentIndex];
+      activeImg.style.display = "block";
+      stagePlaceholder.style.display = "none";
+      activeImg.src = current;
+      activeImg.alt = `Screenshot ${currentIndex + 1}`;
+      activeImg.onerror = () => {
+        activeImg.style.display = "none";
+        stagePlaceholder.style.display = "block";
+        stagePlaceholder.textContent = `Screenshot not found: ${current}. Add the image at website/images/${currentIndex + 1}.png.`;
+      };
+
+      document.querySelectorAll(".thumb-item").forEach((el, index) => {
+        el.classList.toggle("active", index === currentIndex);
+      });
+    }
+
+    function selectSlide(index) {
+      currentIndex = index;
+      updateStage();
+    }
+
+    function changeSlide(step) {
+      currentIndex = (currentIndex + step + screenshots.length) % screenshots.length;
+      updateStage();
+    }
+
+    function openLightbox() {
+      if (activeImg.style.display !== "none") {
+        lightboxImg.src = activeImg.src;
+        lightbox.classList.add("open");
+      }
+    }
+
+    function closeLightbox() {
+      lightbox.classList.remove("open");
+    }
+
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowLeft") changeSlide(-1);
+      if (event.key === "ArrowRight") changeSlide(1);
+      if (event.key === "Escape") closeLightbox();
+    });
+
+    renderGallery();
+  </script>
+</body>
+</html>
